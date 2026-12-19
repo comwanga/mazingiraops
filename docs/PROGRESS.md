@@ -54,7 +54,7 @@ December 2026 advisories (fixed in 16.5.2): applicability from code evidence.
 | GHSA-v3w4-h9c5-whmh (moderate) middleware bypass via duplicate query params | matcher with query conditions guarding the destination | Matcher is path-only; middleware only redirects when no cookie; the API authorizes every request | No |
 | GHSA-ccxq-p9j9-rxm5 (moderate) Turbopack font fetching | `next/font/google` | Not used | No |
 
-Earlier advisories that drove the hotfix: GHSA-2464-fhr4-w9xw (critical; CVSS 4.0 9.5 per the GitHub advisory record, CVSS 3.1 10.0 per the owner — the GitHub record carries no 3.1 score, so that figure is not verified here) is a memory-safety bug in sharp/libvips reached through the Next.js image optimizer on glibc Linux when sharp is older than 0.35.5. Affected Next.js ranges: ≥10.0.0 ≤15.5.27 and >16.0.0 ≤16.4.0. All preconditions held in the baseline production image (glibc 2.36, sharp 0.35.4, optimizer enabled via `next/image` in `BrandLogo.tsx`, `/_next/image` outside the middleware matcher). No unauthenticated route serving attacker-controlled images was found, so practical exploitability was not established; it has to be treated as exposed until the fix is deployed. Only `BRANDING.logo` (a static PNG) is passed to `next/image`; no SVG or user-supplied image is. The separate sharp advisory GHSA-wq5f-xc86-pv6w (high, librsvg, SVG input) also clears with sharp 0.35.6; the API only calls sharp after `detectType` accepts JPEG or PNG magic bytes (`image-pipeline.ts:45-58`), so SVG does not reach it there.
+Earlier advisories that drove the hotfix: GHSA-2464-fhr4-w9xw (critical; CVSS 4.0 9.5 per the GitHub advisory record; CVSS 3.1 10 per the GitLab advisory database, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H`; the GitHub record carries no 3.1 score; D-006) is a memory-safety bug in sharp/libvips reached through the Next.js image optimizer on glibc Linux when sharp is older than 0.35.5. Affected Next.js ranges: ≥10.0.0 ≤15.5.27 and >16.0.0 ≤16.4.0. All preconditions held in the baseline production image (glibc 2.36, sharp 0.35.4, optimizer enabled via `next/image` in `BrandLogo.tsx`, `/_next/image` outside the middleware matcher). No unauthenticated route serving attacker-controlled images was found, so practical exploitability was not established; it has to be treated as exposed until the fix is deployed. Only `BRANDING.logo` (a static PNG) is passed to `next/image`; no SVG or user-supplied image is. The separate sharp advisory GHSA-wq5f-xc86-pv6w (high, librsvg, SVG input) also clears with sharp 0.35.6; the API only calls sharp after `detectType` accepts JPEG or PNG magic bytes (`image-pipeline.ts:45-58`), so SVG does not reach it there.
 
 Upgrade notes (nextjs.org/blog/next-16-4, /next-16-5, /docs/app/guides/upgrading, read 19 Dec 2026): no breaking-change section; nothing on middleware semantics, Route Handlers, HEAD, image defaults, standalone output, Node minimum or headers. Default-on changes that touch this app: Turbopack GC (build cache only), upgrade nudges in `next build` output, React 19.3 (already installed). Correction (owner, 19 Dec 2026, confirmed by reading the page): the statement "Proxy is not an authorization boundary" comes from the Next.js December 2026 security release post (https://nextjs.org/blog/december-2026-security-release, 15 Dec 2026), under "Classification of Proxy (middleware) bypasses", which also says proxy bypasses are no longer classified as vulnerabilities and recommends authorization "close to the data". It is not in the 16.4 or 16.5 release notes or in the advisories. This application already authorizes in the API (inventory below), which is the pattern the post recommends.
 
@@ -72,7 +72,11 @@ Revert `084813d` (or redeploy the previous Railway deployment). There is no sche
 ### Release (owner approved 19 Dec 2026)
 
 - Approved as an isolated emergency release on a red audit; the exception covers only the advisories already reported (D-006). Nothing else is added to the release.
-- Release route: the owner merges and deploys (option B). The mandate text carried both options; pushing to `main` deploys production, so the agent did not push.
+- Release route: option A (owner, continuation mandate). `main` fast-forwarded `ba11ebe` → `084813d` at 19:26:04 UTC; no force-push (D-009).
+- CI on `084813d`: all jobs passed except the production audit step (6 high / 17 moderate / 5 low, the D-006 set; no new finding). `production-status.yml` waits for that job to succeed, so it will not publish a verified production deployment for this commit.
+- **Deploy: not happened.** Railway created no deployment record and no commit status. Production still served the previous build at 19:25, 19:36, 19:40 and 19:46 UTC (directly observed: unchanged asset fingerprint on `/login`). The owner reports Railway halted deploys because the subscription lapsed (operator-confirmed); work continues locally (D-009).
+- Pre-deploy production baseline, 19:25 UTC (directly observed, no sign-in): `/login` 200 with CSP, HSTS (`max-age=31536000; includeSubDomains`), X-Frame-Options DENY, nosniff, `Referrer-Policy: same-origin`, Permissions-Policy, COOP `same-origin`; API `/health/ready` `{"status":"ready","checks":{"database":"up","storage":"up","redis":"up"}}`; `/health/live` ok; `/_next/image` logo 200, 96×96 PNG; `/dashboard` 307 → `/login`.
+- Post-deploy verification: **pending** until a deploy of `084813d` runs. Checks: the four above, compared with the baseline; deployed commit (Railway deployment record or status for `084813d`); runtime versions are not externally observable, so they stay unverified unless the owner reads them in Railway. Owner-only checks: Railway deployment status and build log for both services, the service variables (AI, bootstrap, shared credentials), and the HTTP and application logs.
 - Pre-release checks (19 Dec 2026, directly observed): `origin/main` is still `ba11ebe833`; `hotfix/next-16.5.3` is exactly one commit ahead (`084813d`), with a good ED25519 signature; the diff touches only `apps/web/package.json`, `package.json` and `pnpm-lock.yaml`; the working tree is clean apart from the untracked plan files.
 - Pre-deploy step: `prisma migrate deploy` then the seed. The hotfix adds no migration and does not touch the seed. Known existing risk: the seed reconciles `SYSTEM_ADMIN` capabilities on every run (defect 4b); this deploy runs it again, as every deploy has.
 - Branch protection (directly observed, report only): classic branch protection is not set on `main`. The only ruleset, `ward` (active), has an empty `ref_name.include` list, so GitHub applies none of its rules — pull request with code-owner review, required check `Lint / typecheck / test / build`, CodeQL, non-fast-forward, deletion — to `main` or any branch (`GET rules/branches/main` returns `[]`). The intended release gate is therefore not enforced by GitHub. Fixing the ruleset is the owner's decision.
@@ -110,15 +114,47 @@ What a compromised web process could have reached (inference from code, not obse
 
 Cannot be verified from the repository: the actual variables on each Railway service (including shared variables that could put API credentials on the web service), whether bootstrap or setup variables are still set, whether `AI_ENABLED` is on, the S3 provider and key scope, Railway log retention, and team membership.
 
-Recommended sequence (owner actions; nothing rotated here):
+Window dates: the earliest potentially affected deployment is the 19 Aug 2026 ~20:54 UTC record for `e562138`. The repository and GitHub records cannot show that this or any later deployment completed and served traffic; the earliest production state directly observed in this work is the running build on 19 Dec 2026. The window remains open while the previous build is served (D-009).
 
-1. Preserve logs.
-2. Deploy the hotfix. Rotating earlier leaves the hole open to collect the new secrets.
-3. Revoke all sessions and force password changes, owner first. This covers the data that most certainly passed through the web process.
-4. Check the web service's variable list. If it holds any API, database, storage or shared credential, rotate those immediately, highest privilege first: `DATABASE_URL`, then S3 keys, Redis, SMTP and AI.
-5. Remove leftover `OWNER_SETUP_TOKEN` and bootstrap variables, and the AI key if hosted AI is not approved.
-6. Otherwise rotate the API credentials in the same order as a precaution during a quiet period, one at a time with a health check after each, because each needs an API redeploy.
-7. Review Railway and GitHub access: members, tokens, and the GitHub app.
+### Personal data held (report only; from the schema and code, no production data read)
+
+"Sensitive" follows the Data Protection Act 2019, section 2 (among others: health status, family details, sex, biometric data). Locations: DB = PostgreSQL; OS = object storage (S3 in production).
+
+| Data | Where (model or path) | Sensitive |
+| --- | --- | --- |
+| Staff identity and contact: employee number, full name, phone, email, designation, ward | DB `Employee` | No |
+| Area of residence, roster status | DB `EmployeeProfile` | No (residence is high-risk location data) |
+| Daily attendance per person, including `SICK_OFF`, `LEAVE`, `OFF_DUTY`; check-in time; review notes | DB `Attendance` | **Yes** (sick-off is health status) |
+| Check-in GPS coordinates (6 decimals) | DB `Attendance.latitude/longitude` | No (precise location; high-risk) |
+| Absence requests: kind (sick-off, maternity, paternity, compassionate, unpaid leave), dates, free-text reason, review notes | DB `AbsenceRequest` | **Yes** (health, family details, sex by inference) |
+| Medical certificates, sick sheets, leave forms, return-to-work forms, as uploaded (PDF, JPEG, PNG; original filename) | OS, metadata in DB `Document` (`sensitivity` MEDICAL by default) | **Yes** (health). Stored as uploaded, so photo metadata such as EXIF location is kept |
+| Work-site evidence photos and captions | OS, DB `Evidence` | Possibly (people may be visible). Re-encoded to JPEG by sharp, which drops metadata by default (sharp behaviour; not tested here) |
+| Work logs: free-text activity, location, description, challenges, stakeholders; staff counts; vehicle ids | DB `WorkLog*` | Possibly (free text may name people) |
+| Report snapshots with per-person roster rows (employee number, name, status including sick-off) | DB `Report.snapshot` | **Yes** |
+| Report PDFs (roster table with employee numbers and names); evidence copied into reports | OS, DB `ReportArtifact`, `ReportEvidence` | **Yes** when the roster shows sick-off |
+| Attendance CSV export (names, statuses) | Generated on request, not stored | **Yes** |
+| User accounts: email, display name, password hash; sessions (token hash, CSRF token); access requests (name, email, password hash, free-text reason) | DB `User`, `UserSession`, `AccessRequest` | No |
+| Reminder deliveries: recipient email | DB `ReminderDelivery` | No |
+| Audit trail: actor, source IP, request id, details (for example employee numbers) | DB `AuditEvent` | No |
+
+Not designed to be held: signatures, voice recordings, biometric templates. The staff roster import is parsed in memory and not stored as a file.
+
+### Owner checklist (in order; nothing rotated or inspected here)
+
+Deploys are halted (D-009), so steps that need a redeploy wait until Railway is restored. Until the hotfix is live, every new session and password still passes through the vulnerable web process. Do steps 2–7 after the hotfix deploys, or restrict public access to the web service first.
+
+1. **Preserve logs.** Export Railway deployment, build and HTTP logs for web and api, Postgres and Redis logs, and the GitHub audit log, before any redeploy or rotation. Note Railway's retention period. If the logs show access to the data listed above, that is the input for the owner's assessment of a notification duty under the Data Protection Act.
+2. **Revoke all sessions.** For example, in the Postgres console: `UPDATE "UserSession" SET "revokedAt" = now() WHERE "revokedAt" IS NULL;`. Check: signed-in browsers are sent to `/login`.
+3. **Owner password, then everyone else.** The owner signs in and changes their password (`/account/password`). Then force the others: `UPDATE "User" SET "mustChangePassword" = true WHERE email <> '<owner email>';`. Check: another account is asked to change its password at sign-in.
+4. **Remove bootstrap and setup credentials.** Delete `OWNER_SETUP_TOKEN` and `BOOTSTRAP_ADMIN_EMAIL/PASSWORD/NAME` from the api service if present. Check: the API restarts healthy and the owner can still sign in.
+5. **Remove hosted AI credentials.** Delete `AI_ENABLED` and `AI_API_KEY`; revoke the key in the Groq console. Check: a report draft shows the deterministic narrative.
+6. **Rotate shared credentials.** Look at the web service's variable list and any project-level shared variables. Any database, storage, Redis, SMTP or AI credential found there is treated as exposed and rotated first, in the order of step 7.
+7. **Rotate service credentials, one at a time, with a check after each:**
+   - Database: change the Postgres user's password in Railway (or `ALTER ROLE`), confirm the api's `DATABASE_URL` reference now holds the new value, redeploy the api. Check `/health/ready` shows `database: up`, then a backup with the new URL. Update any `RAILWAY_PG_URL` used by scripts.
+   - S3: create a new access key limited to the bucket, set `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY`, redeploy. Check `storage: up` and download one existing evidence photo; then delete the old key and review the provider's access log if one exists.
+   - Redis: regenerate the password, confirm `REDIS_URL`, redeploy. Check `redis: up` and one failed sign-in still counts towards throttling.
+   - SMTP: rotate at the provider, update `SMTP_USERNAME`/`SMTP_PASSWORD`, redeploy. Check the next reminder run leaves no new `FAILED` deliveries.
+8. Review Railway and GitHub access: members, tokens, the GitHub app, two-factor authentication.
 
 ## Package: hosted AI containment
 
@@ -143,6 +179,20 @@ Tests: unit tests assert the exact payload (`toStrictEqual`), the exact request 
 
 Limitations: the live Railway AI configuration is unknown. Removing `AI_ENABLED`/`AI_API_KEY` and revoking any Groq key are owner actions. The deterministic narrative still counts SUBMITTED work (defect 4c, package 03); this package only governs what leaves the system. No image rebuild was needed for this change (application code only); it is covered by the suites above.
 
+### Follow-up privacy assessment (19 Dec 2026, no code change; D-014)
+
+Evidence: `structuredAiPayload` and `aiNarrative` (`report-aggregation.ts`), `ReportService.aiDraft`, `reportAiDraftSchema` (= the preview query: any scope the user can see, any kind including `DAILY`, any period), `config.ts:31-34, 174-177`.
+
+- **Not anonymous.** The payload is aggregate data about a small, identifiable workforce. Counts of 1–4 become `"<5"`; zero and counts of 5 or more are sent exactly. Someone who knows the ward and the date can still learn facts about individuals: a zero says nobody was off sick; a single-ward `DAILY` request describes one team on one day.
+- **Small cohorts.** Suppression is per status. With a ward roster of about 30, a day with 5 sick-off is sent exactly. No minimum cohort size or minimum period is enforced.
+- **Related totals.** No grand total is sent, but approved work entries carry `staffCount` per date. For a single-day report this approximates the number present, so a suppressed cell can sometimes be narrowed by subtraction from a known roster size.
+- **Overlapping periods.** Each request is independent and the period is free. Requests for 1–7 and 1–8 December give exact day-8 counts by subtraction, including counts below 5. The provider sees every request from the same account, so suppression does not survive repeated use. This is the main weakness.
+- **Dates and staff counts.** Exact dates with per-log staff counts and trips reveal team size and activity per day; combined with a known roster they support inference about who worked, but carry no names, places or free text.
+- **What is not sent.** No ward or scope name, no names, no employee numbers, no locations, no free text. The provider still learns request timing and the API's network address.
+- **Configuration paths.** Outbound processing needs `AI_ENABLED` exactly `true` or `1` and a non-empty `AI_API_KEY` (tested). `AI_BASE_URL` accepts any string, including `http://` or another host, so a mistaken value would send the key and payload elsewhere or unencrypted. On any failure the code returns the local deterministic narrative; there is no fallback to another provider. Manual reporting and the deterministic summary do not depend on it.
+
+Preconditions proposed before hosted AI is ever enabled (each changes behaviour, so owner approval first): a minimum period (for example 7 days) and minimum cohort; merge `SICK_OFF` and leave statuses into one "not working" figure, or leave them out; allow only one AI draft per scope and period, so overlapping requests cannot be differenced; require an `https` base URL on an approved host; record a hash of the transmitted payload in the audit event; complete the Data Protection Act impact assessment the README already calls for.
+
 ## Package: remaining dependency remediation
 
 Branch `deps/remediation`, based on `084813d`, one signed commit per group. Each group ran the full sequence (frozen install, generate, lint, build, typecheck, unit tests, migrate, seed, integration, both audits) on its own.
@@ -166,9 +216,48 @@ Exposure, from code:
 
 Held for owner decision (D-008):
 
-- `unzipper` 0.10.14 via `exceljs` 4.4.0 (GHSA-2756-j7rr-9464, high) and `glob` 7.2.3 (moderate). The flaw is in `unzipper`'s `Extract` (`lib/extract.js`). The staff import uses `workbook.xlsx.load(buffer)` (`staff-import.ts:105-107`), which unzips in memory with JSZip; `unzipper` is used only by exceljs's streaming `WorkbookReader` (`unzip.Parse`), which the application never calls. Not reachable. `exceljs` 4.4.0 is the latest release and still asks for `unzipper ^0.10.11`.
+- `unzipper` 0.10.14 via `exceljs` 4.4.0 (GHSA-2756-j7rr-9464, high) and `glob` 7.2.3 (moderate). **Stopped, not deferred (D-010):** uploaded `.xlsx` rosters are parsed by ExcelJS (`staff.controller.ts:44-57` → `staff-import.ts:105-107`), which is the condition under which the mandate says to stop. On the code evidence that parse uses JSZip, not `unzipper` (`unzipper` is used only by the streaming `WorkbookReader`, never called). `exceljs` 4.4.0 is the latest release and still asks for `unzipper ^0.10.11`. Owner options in D-010.
 - `nodemailer` 9.1.1 → 10.x (2 high, 10 moderate). Call sites: `absence-reminder.service.ts:58` (`createTransport` with host, port, `secure` when port 465, optional auth) and `:166` (`sendMail` with from, to, subject, text); the integration test mocks `sendMail`. Changelog 10.0.0: Node ≥20 (this project runs 24); TypeScript rewrite with ESM and CommonJS builds. Later 10.x entries change SMTP connection deadlines (10.1.0) and how malformed addresses are parsed (10.1.4 onward). Trial on the working tree (reverted): 10.1.4 installs, the API typechecks and unit tests pass. Real SMTP behaviour is untested here: verifying it needs an SMTP test container, which needs owner approval.
 - Unresolved: `minimatch` 10.2.6 (2 moderate, development, lint only); the fix is 11.x, outside `@typescript-eslint/typescript-estree`'s `^10.2.2`.
+
+## Package: nodemailer 10 (approved; D-011)
+
+Branch `deps/nodemailer-10`, two signed commits on `deps/remediation`:
+
+- `8f575e6` test: six integration tests (`apps/api/test/integration/smtp-delivery.int-spec.ts`) build the API with SMTP settings pointing at Mailpit, run the reminder job, and read the delivered message back from Mailpit's API. Covered: delivery with authentication (sender, envelope sender, one recipient and no Cc/Bcc, subject, exact text with non-ASCII name, no attachments; delivery row `SENT`); a display-name `SMTP_FROM`; four recipient shapes that the staff email validator accepts, each delivered to exactly that mailbox; wrong password (`FAILED`, "Delivery failed; retry pending", then delivered once on the next run, one delivery row); credentials not configured against a server that requires them (`FAILED`); connection refused (`FAILED`). CI runs Mailpit as a service of the integration job; the README shows the local command.
+- `0b51cfa` fix: `nodemailer` `^9.1.1` → `^10.1.4` (locked 10.1.4). Lockfile diff limited to nodemailer.
+
+Migration notes reviewed (CHANGELOG 10.0.0 to 10.6.8): the only breaking change in 10.0 is Node ≥20; the TypeScript rewrite keeps the CommonJS entry and the `@types/nodemailer` layout. Call sites: `absence-reminder.service.ts:58` (`createTransport`: host, port, `secure` on 465, optional auth) and `:166` (`sendMail`: from, to, subject, text). No attachments, HTML, pooling, DKIM or OAuth are used. No application change was needed.
+
+| Check | nodemailer 9.1.1 | nodemailer 10.1.4 |
+| --- | --- | --- |
+| SMTP integration tests (6) | Pass | Pass |
+| frozen install, generate, lint, build, typecheck | – | Pass |
+| unit tests | – | api 115, validation 42, web 34 |
+| migrate, seed | – | Pass |
+| integration | – | 13 files, 153 tests (147 + 6) |
+| `pnpm audit --prod` (c/h/m/l) | 0/3/11/0 | **0/1/1/0** (only `unzipper` high, `glob` moderate) |
+| `pnpm audit --dev` | 0/0/2/0 | 0/0/2/0 |
+
+Retry behaviour: the job has no in-process retry. A failed send leaves the row `FAILED`, and the next hourly run sends it again; the tests confirm this. Error handling is unchanged (the send error is logged with a redacted recipient, and the job carries on).
+
+Limits: Mailpit shows that the SMTP client behaves correctly against a standards-following local server. It does not prove compatibility with the production email provider (TLS on 465 or STARTTLS on 587, its authentication methods, rate limits, bounce handling). The new test file type-checks against the API config; `test-config.ts` has an older type error (`corsOrigins` missing) that `pnpm typecheck` does not see because API tests are outside its scope (Known limitations).
+
+## Repository protection proposal (report only; D-012)
+
+Current state (directly observed, 19 Dec 2026): the repository is **public**. Ruleset `ward` (id 20945326, active) targets no branch (`ref_name.include` empty), has no bypass actors, and holds: deletion, non-fast-forward, pull request (0 approvals, code-owner review, thread resolution, stale reviews dismissed), required check `Lint / typecheck / test / build` (strict), CodeQL code scanning (high or higher), and Copilot review. There is no `CODEOWNERS` file, so the code-owner requirement has nothing to enforce. CodeQL default setup is `not-configured` and no analysis exists, so the CodeQL rule would block every merge once the ruleset applies.
+
+Smallest correction, in stages:
+
+Recommendation (owner amendment): apply the ruleset to `main` now, while no deploy depends on CI (Railway is halted), with the dependency audit left out of the required checks until the remaining production highs are fixed. The audit is currently a step inside `Lint / typecheck / test / build`, so leaving it out means either not requiring that check yet (stage 1 below) or moving the audit into its own job so the rest of that check can be required now. The second option is a CI change that needs owner approval; the audit keeps running and stays visible either way.
+
+1. **Now.** Set `ref_name.include` to `~DEFAULT_BRANCH`. Remove the `code_scanning` rule until CodeQL runs (or enable CodeQL default setup first and wait for an analysis on `main`). Remove the `required_status_checks` rule for now: the audit step inside `Lint / typecheck / test / build` is red, so requiring it would block every pull request, including the security fixes. Keep deletion, non-fast-forward and pull request (0 approvals, because a single owner cannot approve their own pull request). Add the repository admin role as a bypass actor in `pull_request` mode, so the owner can merge an urgent fix through a pull request but cannot push directly or force-push. Effect: no force-push or deletion of `main`, every change goes through a pull request.
+2. **When the remaining Phase 0 fixes are on `main` and `pnpm audit --prod --audit-level high` passes there.** Add the required checks `Lint / typecheck / test / build`, `Database migrations + seed` and `Production Docker build + runtime smoke`. A new advisory can turn the audit red at any time and block every pull request; the admin pull-request bypass covers that. An alternative is to move the audit into its own job that stays visible but is not required; that is a CI change for the owner to approve, and it does not remove the audit.
+3. **After CodeQL has produced results on `main`.** Re-add the CodeQL rule.
+
+Lockout check: with the bypass actor in place, the owner can always merge through a pull request, and as an administrator can still edit or disable the ruleset. Direct pushes to `main` (as used for the hotfix) stop working after stage 1, so future releases go through pull requests.
+
+Before pushing `docs/PROGRESS.md` and `docs/DECISIONS.md`: because the repository is public, the exposure assessment, credential names and reachability notes would become public. The owner should decide whether they belong in the repository or in a private record.
 
 ## Initial assessment (mandate section 4)
 

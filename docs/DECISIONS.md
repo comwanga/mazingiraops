@@ -44,8 +44,8 @@ Code, `.env.example` and `infrastructure/docker-compose.yml` default `AI_ENABLED
 ## D-006 Emergency release on a red audit (owner, 19 Dec 2026)
 
 - The owner approved `084813d` as an isolated emergency release although `pnpm audit --prod --audit-level high` fails. The exception covers only the advisories already reported, listed below; every non-audit check must pass. Any new or unexpected security finding requires reassessment before release. Nothing else (including zod and `@nestjs/platform-fastify`) goes into this release.
-- GHSA-2464-fhr4-w9xw is cited as critical, CVSS 4.0 9.5 (GitHub advisory record) and CVSS 3.1 10.0 (owner; the GitHub record carries no 3.1 score).
-- Released by the owner (option B). Post-deploy verification results are recorded after the owner confirms the deploy.
+- GHSA-2464-fhr4-w9xw is cited as critical: CVSS 4.0 9.5 from the GitHub advisory record (`CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H`), and CVSS 3.1 10 from the GitLab advisory database (https://advisories.gitlab.com/npm/next/GHSA-2464-fhr4-w9xw/, read 19 Dec 2026: "Impact 10 CRITICAL", `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H`). The GitHub record carries no 3.1 score. Earlier entries attributed the 3.1 figure to the owner; that is corrected here (owner instruction, 19 Dec 2026).
+- Release route changed to option A (owner, 19 Dec 2026): the agent fast-forwarded `main` to `084813d`. See D-009 for the release and its outcome.
 
 Outstanding advisories covered by the exception, and the remediation required:
 
@@ -84,6 +84,51 @@ Outstanding advisories covered by the exception, and the remediation required:
   - `nodemailer` 10. Recommended: upgrade to the current 10.x with a pinned SMTP test container (for example Mailpit) to verify delivery. The container needs owner approval of provenance, licence and maintenance.
 - `minimatch` (development, moderate) stays unresolved until typescript-eslint accepts 11.x.
 
+## D-009 Hotfix pushed; production deploy halted by the hosting plan (19 Dec 2026)
+
+- `main` was fast-forwarded from `ba11ebe833` to `084813d` at 19:26:04 UTC (no force-push). Pre-push checks passed: `main` unchanged, one signed commit, the diff limited to next/sharp, no migration or seed change. No GitHub rule applied to the push (D-012 covers the ruleset).
+- Defect 4b: the hotfix adds nothing to the pre-deploy seed; no new data-loss risk from this commit. 4b remains open for package 03.
+- CI on `084813d` (run 50529645224): migrations and seed, Docker build and smoke passed; lint, build, typecheck and unit tests passed; the production audit step failed with 6 high, 17 moderate, 5 low, which are exactly the advisories covered by D-006. No new finding.
+- Railway created no deployment record and posted no commit status for `084813d`. In September it created one within six seconds of a push. Production kept serving the previous build (unchanged `/login` asset fingerprint at 19:25, 19:36, 19:40 and 19:46 UTC). The owner reported that Railway halted deploys because the subscription plan lapsed, and directed work to continue locally until the owner restores it.
+- Consequence: the vulnerable build (next 16.3.5, sharp 0.35.4) stays publicly reachable and the exposure window stays open. Post-deploy verification is pending; the pre-deploy baseline (19:25 UTC) is kept for comparison. Whether to restrict public access to the web service in the meantime is the owner's decision.
+- Owner direction (19 Dec 2026): the gate "no other package starts until the hotfix is live" is replaced by continuing the remaining packages locally.
+
+## D-010 unzipper/exceljs: deferral not applied, package stopped (19 Dec 2026)
+
+- The mandate allows a documented deferral only if no uploaded file is parsed through ExcelJS's file-reading path, and says to stop the package otherwise. Uploaded `.xlsx` staff rosters are parsed by ExcelJS: `staff.controller.ts:44-57` reads the multipart file into a buffer and calls `parseStaffImport`, which calls `workbook.xlsx.load(...)` (`staff-import.ts:105-107`). The condition is not met, so the package stopped and no deferral is recorded.
+- Code evidence on where unzipper sits (exceljs 4.4.0, installed): `xlsx.load` unzips with JSZip (`lib/xlsx/xlsx.js:279`, `JSZip.loadAsync`); `xlsx.read(stream)` and `xlsx.readFile` collect the bytes and call `load` (`xlsx.js:49-55, 244-255`). `unzipper` is required only by the streaming `WorkbookReader` (`lib/stream/xlsx/workbook-reader.js:5`, `unzip.Parse`), which the application never calls. GHSA-2756-j7rr-9464 (high, `unzipper` ≤0.12.4, fixed 0.12.5) is a Zip Slip in path validation when extracting to disk. On this evidence the uploaded roster does not reach `unzipper`, but it does reach JSZip 3.10.1 with untrusted input (bounded by `maxUploadBytes`, 5 MiB by default).
+- Presence: `unzipper` 0.10.14 and `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g, moderate) are in the API image's dependency tree; they are not in the web image.
+- Options for the owner: (a) accept the evidence above and approve a documented deferral; (b) override `unzipper` to `^0.12.5` (untested under exceljs's streaming reader); (c) replace exceljs for roster parsing (new dependency). The advisory remains in the audit in every case.
+
+## D-011 Mailpit for SMTP tests; nodemailer 10.1.4 (19 Dec 2026)
+
+- Mailpit is approved as a test-only container (owner, 19 Dec 2026). Image `axllent/mailpit:v1.35.1`, index digest `sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721` (linux/amd64 manifest `sha256:c77114b22db59fa1ce39612a85f000fd078fc518d8f75283310b7b08a54ade77`). Provenance: the project's README names `axllent/mailpit` on Docker Hub; its `build-docker.yml` workflow pushes each release tag to Docker Hub and `ghcr.io/axllent/mailpit`; the v1.35.1 run succeeded on 13 Dec 2026 and the GHCR digest is the same. Maintenance: MIT licence, not archived, last push 16 Dec 2026, releases every few days.
+- Use: CI integration job service and local test runs only, bound to 127.0.0.1, synthetic credentials, version check disabled. Not in any production image or compose file.
+- Version: `nodemailer` `^10.1.4`, locked at 10.1.4, the lowest release that clears every nodemailer advisory. 10.6.8 (current) was published on 19 Dec 2026; the releases between them fix code paths the application does not use (attachments, fetch cookies, DKIM, pooling) and harden the address parser further. Moving to the latest 10.x is a separate, later change.
+- `@types/nodemailer` stays: nodemailer 10.0.0 keeps the `@types/nodemailer` layout working (changelog), and the API typechecks with it.
+
+## D-012 Repository protection (proposal only, 19 Dec 2026)
+
+See `docs/PROGRESS.md`, "Repository protection proposal". Nothing in the repository settings has been changed.
+
+## D-013 Dependabot pull requests (owner, 19 Dec 2026)
+
+- Closed with a comment, none merged: #101 (next 16.4.5, below `main`), #86 (replaced by #98), #100 and #97 (zod, fastify; covered by `deps/remediation` and #103); then, with owner approval, #84 (vitest 5), #85, #87, #88, #90 (NestJS 12, which only works as one coordinated upgrade) and #89 (`@types/node` 26 while production runs Node 24).
+- Left open: #103 (13 minor and patch updates, to review against `deps/remediation`), #98 (nodemailer 10.1.4, to close once D-011 lands), #91 (eslint 10, to check against the `minimatch` advisory).
+- Merging a pull request into `main` deploys production, so none is merged without review.
+
+## D-014 Hosted AI: follow-up privacy assessment, no code change (19 Dec 2026)
+
+- The follow-up assessment (`docs/PROGRESS.md`) found that small-count suppression does not stop differencing across overlapping periods and does not make the payload anonymous. The available fixes (minimum period, minimum cohort, dropping or merging health-related statuses, one approved report per period) change what the feature produces, so they are returned for owner approval rather than implemented. Hosted AI stays off; its fallback is the local deterministic narrative, never another provider.
+
+## D-015 Merge without deploying (owner amendment, 19 Dec 2026)
+
+- Production remains on the pre-hotfix image until the Railway subscription is restored. Directly observed at 20:19 UTC: `/login` 200 with the same asset fingerprint as at 19:25, API `/health/ready` ready. The exposure assessment, personal-data inventory and owner checklist (`docs/PROGRESS.md`) apply in full.
+- The amendment asks for a pull request from `hotfix/next-16.5.3` to `main` after checking that `main` is still at `ba11ebe833`. That check fails for a known reason: `main` already points at `084813d` (D-009), the same signed commit, fast-forwarded with no squash or force-push. A pull request would be empty, so none was opened.
+- Every later package reaches `main` through its own pull request, only after owner review, a rebase onto current `main` and the full combined checks; one at a time, with the checks re-run on `main` after each merge. No package has been reviewed yet, so none has been merged.
+- Release rehearsal: after each change to `main`, both production images are built from `main` and run locally with Postgres and Redis on a synthetic database, using Railway's pre-deploy steps (`pnpm db:deploy`, then `node packages/database/dist/seed.js`), followed by the post-deployment checks. These results are labelled "local rehearsal" and are never production verification.
+- When the subscription is restored: no deploy by the agent. Report the `main` commit that would deploy, every change merged since `084813d`, and the latest rehearsal; wait for the owner, then run the deferred post-deployment checks.
+
 ## Dependencies
 
-No new project dependencies have been added. Overrides added are listed in D-008.
+No new project dependencies have been added. Overrides added are listed in D-008. Test-only container: Mailpit (D-011).

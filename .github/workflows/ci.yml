@@ -70,9 +70,22 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # Test-only SMTP server for the leave reminder email tests. Pinned by
+      # digest; accepts mail only with the synthetic credentials below.
+      mailpit:
+        image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+        env:
+          MP_SMTP_AUTH: synthetic-sender:synthetic-secret
+          MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+          MP_DISABLE_VERSION_CHECK: "true"
+        ports:
+          - 127.0.0.1:1025:1025
+          - 127.0.0.1:8025:8025
     env:
       DATABASE_URL: postgresql://ward_ops:ward_ops@localhost:5432/ward_ops
       TEST_DATABASE_URL: postgresql://ward_ops:ward_ops@localhost:5432/ward_ops
+      MAILPIT_API_URL: http://127.0.0.1:8025
+      MAILPIT_SMTP_PORT: "1025"
     steps:
       - uses: actions/checkout@v7
         with:

@@ -98,7 +98,17 @@ pnpm lint
 pnpm typecheck
 pnpm test              # unit tests
 TEST_DATABASE_URL=postgresql://ward_ops:ward_ops@localhost:5432/ward_ops_test \
-  pnpm --filter @ward-ops/api test:integration   # integration tests (requires PostgreSQL)
+MAILPIT_API_URL=http://127.0.0.1:8025 MAILPIT_SMTP_PORT=1025 \
+  pnpm --filter @ward-ops/api test:integration   # integration tests (requires PostgreSQL and Mailpit)
+```
+
+The email tests need a local, test-only Mailpit server that accepts the synthetic credentials used in CI:
+
+```bash
+docker run --rm -d --name mailpit-test -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 \
+  -e MP_SMTP_AUTH=synthetic-sender:synthetic-secret -e MP_SMTP_AUTH_ALLOW_INSECURE=true \
+  -e MP_DISABLE_VERSION_CHECK=true \
+  axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
 ```
 
 ## Railway Deployment

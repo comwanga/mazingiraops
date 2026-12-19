@@ -6,7 +6,11 @@ Mandate: pilot Phases 0–3 of `MazingiraOps_Implementation_Plan.md` (v1.0, read
 
 - Phase 0, initial assessment complete (19 Dec 2026). Owner decision: TOTP is the second factor.
 - Emergency Next.js hotfix ready for owner review (19 Dec 2026): branch `hotfix/next-16.5.3`, commit `084813d930c2fdf1ee28a0c06023fabcd4b30cf6` (signed), on `origin/main` (`ba11ebe833`). Not pushed or deployed.
-- Work branch: `phase0/baseline-defect-tests` (local, not pushed), based on `main` at `ba11ebe833`.
+- Hotfix approved by the owner (D-006); the owner merges and deploys it. Post-deploy verification waits for the owner's confirmation.
+- Hosted AI containment ready for review: `ai/hosted-ai-containment` @ `3a0c378` (signed), based on `084813d`.
+- Dependency remediation ready for review: `deps/remediation` @ `6ae5d9b` (four signed commits), based on `084813d`. Held for owner decisions: `unzipper`/`exceljs` and `nodemailer` 10.
+- Not started, by mandate: TOTP (02A) and the recovery drill (02B).
+- Work branch: `phase0/baseline-defect-tests` (local, not pushed), based on `main` at `ba11ebe833`. All branches are local; nothing has been pushed.
 
 ## Emergency package: Next.js hotfix
 
@@ -116,6 +120,56 @@ Recommended sequence (owner actions; nothing rotated here):
 6. Otherwise rotate the API credentials in the same order as a precaution during a quiet period, one at a time with a health check after each, because each needs an API redeploy.
 7. Review Railway and GitHub access: members, tokens, and the GitHub app.
 
+## Package: hosted AI containment
+
+Branch `ai/hosted-ai-containment`, commit `3a0c378`, based on the hotfix commit `084813d`. Once the owner fast-forwards `main` to it, that is the same as `origin/main` after the hotfix.
+
+Root cause: `docs/RAILWAY.md` told operators to set `AI_ENABLED=true` with Groq, contradicting `docs/IMPLEMENTATION_PLAN.md:64` (provider approval first) (D-003). If enabled, the payload carried free-text `location` and `areasRoads`, the free-text `activity` (the work-log form labels it "Activity / description"), SUBMITTED work that nobody had reviewed, and exact attendance counts such as one person on sick leave.
+
+Change:
+
+- `docs/RAILWAY.md` no longer recommends enabling AI. It says to keep it off, states that turning it on needs owner approval, and lists every transmitted field. `README.md` matches.
+- `structuredAiPayload` sends only `period`, `attendanceTotals` (counts 1–4 sent as `"<5"`; D-007), and per approved work log `date`, `numberOfTrips`, `staffCount`, `completionStatus`.
+- `ReportService.aiDraft` looks up which work logs in the snapshot are `APPROVED` at request time, and only when a request could be made. Anything not known to be approved is left out (fail closed).
+- Unchanged: the disabled path (`AI_ENABLED` must be exactly `true`/`1` and the key non-empty), the deterministic narrative, preview and finalisation.
+
+Tests: unit tests assert the exact payload (`toStrictEqual`), the exact request body (system prompt plus payload, model settings only), suppression at every count from 0 to 6, fail-closed approval, no free text or identifiers, no request through either global `fetch` or the injected client for four disabled configurations (including disabled with a key), and `AI_ENABLED` parsing. Two integration tests run a real API instance with a stubbed `fetch`: AI enabled with one approved and one submitted log, where the captured body equals the expected payload; and AI disabled with a key, where no request is made. The new payload tests failed before the change. Mutation check: making the service treat every log as approved fails the integration test.
+
+| Check | Result |
+| --- | --- |
+| frozen install, generate, lint, build, typecheck | Pass |
+| `pnpm test` | Pass: api 123 (was 115), validation 42, web 34 |
+| integration | Pass: 12 files, 149 tests (was 147) |
+
+Limitations: the live Railway AI configuration is unknown. Removing `AI_ENABLED`/`AI_API_KEY` and revoking any Groq key are owner actions. The deterministic narrative still counts SUBMITTED work (defect 4c, package 03); this package only governs what leaves the system. No image rebuild was needed for this change (application code only); it is covered by the suites above.
+
+## Package: remaining dependency remediation
+
+Branch `deps/remediation`, based on `084813d`, one signed commit per group. Each group ran the full sequence (frozen install, generate, lint, build, typecheck, unit tests, migrate, seed, integration, both audits) on its own.
+
+| Group | Commit | Change | prod audit (c/h/m/l) | dev audit (c/h/m/l) |
+| --- | --- | --- | --- | --- |
+| Start (hotfix) | `084813d` | – | 0/6/17/5 | 2/4/8/1 |
+| 1 zod | `1efebd6` | zod 4.6.5 → 4.6.6 (api, validation) | 0/5/17/5 | 2/4/8/1 |
+| 2 Fastify stack | `1e8567c` | platform-fastify 11.2.1 → 11.2.5; fastify floor 5.12.6 (resolves 5.12.10); range overrides for `@fastify/busboy` → 3.2.7, `fast-uri` → 3.1.9 / 4.2.4, `semver` → 7.8.6 | 0/4/11/0 | 2/4/7/1 |
+| 3 source-map-js | `5a72631` | override `source-map-js@<1.2.2` → `~1.2.2` (1.2.4) | 0/3/11/0 | 2/3/7/1 |
+| 4 development | `6ae5d9b` | vite pin 6.4.3 → 6.4.6; vitest 4.1.11 → 4.1.12; cross-spawn 7.0.6 → 7.1.2 (range override) | 0/3/11/0 | **0/0/2/0** |
+
+Every group: unit tests api 115 / validation 42 / web 34 and integration 147 pass. The branch tip images build and pass the same smoke as the hotfix (Debian 12, glibc 2.36, next 16.5.3, sharp 0.35.6; `/login` 200 with unchanged headers; `/dashboard` 307; proxy GET/HEAD 401; `/_next/image` logo 96×96 PNG; API live). The API log's `LegacyRouteConverter` warning for `forRoutes("*")` is pre-existing (present in the baseline and hotfix smoke logs).
+
+Exposure, from code:
+
+- zod: the only array schemas (staff import commit, user assignments, capabilities) are parsed in controllers after the global session, capability and CSRF guards; Fastify's default 1 MiB body limit applies. Reachable by signed-in privileged users only.
+- `@nestjs/platform-fastify`: the only path-scoped middleware is `RequestLoggingMiddleware` (`app.module.ts:45`); a bypass skipped request logging, not authorization (global guards). No regression test for absolute-form targets was added: it needs a raw socket to a listening server; the fix is upstream.
+- `source-map-js`: not in the standalone web image; present in the API image.
+- Development tooling: **the production API image ships the entire workspace, including development dependencies** (vite, vitest, eslint, cross-spawn, typescript, next; `node_modules` 795 MB) and `docs/`, `scripts/`, because `Dockerfile.api` runs a full install and its runtime stage copies `/app`. The API process does not run these tools, but they are present in a deployed image. `.dockerignore` excludes only root `*.md`, so an untracked or committed root file such as the plan PDF would be copied into a locally built image. Proposed follow-up (not done; needs approval as a build change): production-only install (`pnpm deploy --prod` or `pnpm prune --prod`) for the API runtime stage and a wider `.dockerignore`.
+
+Held for owner decision (D-008):
+
+- `unzipper` 0.10.14 via `exceljs` 4.4.0 (GHSA-2756-j7rr-9464, high) and `glob` 7.2.3 (moderate). The flaw is in `unzipper`'s `Extract` (`lib/extract.js`). The staff import uses `workbook.xlsx.load(buffer)` (`staff-import.ts:105-107`), which unzips in memory with JSZip; `unzipper` is used only by exceljs's streaming `WorkbookReader` (`unzip.Parse`), which the application never calls. Not reachable. `exceljs` 4.4.0 is the latest release and still asks for `unzipper ^0.10.11`.
+- `nodemailer` 9.1.1 → 10.x (2 high, 10 moderate). Call sites: `absence-reminder.service.ts:58` (`createTransport` with host, port, `secure` when port 465, optional auth) and `:166` (`sendMail` with from, to, subject, text); the integration test mocks `sendMail`. Changelog 10.0.0: Node ≥20 (this project runs 24); TypeScript rewrite with ESM and CommonJS builds. Later 10.x entries change SMTP connection deadlines (10.1.0) and how malformed addresses are parsed (10.1.4 onward). Trial on the working tree (reverted): 10.1.4 installs, the API typechecks and unit tests pass. Real SMTP behaviour is untested here: verifying it needs an SMTP test container, which needs owner approval.
+- Unresolved: `minimatch` 10.2.6 (2 moderate, development, lint only); the fix is 11.x, outside `@typescript-eslint/typescript-estree`'s `^10.2.2`.
+
 ## Initial assessment (mandate section 4)
 
 ### 1. Repository state
@@ -212,10 +266,10 @@ Acceptance criteria come from the plan section named. "Owner" items wait for a d
 | **Phase 0** | | | |
 | P0-1 | Package 01 baseline | – | Done above. CI run outstanding (needs push approval). |
 | P0-2 | Upgrade `next` to ≥16.5.2 (with sharp ≥0.35.6) | – | **Ready for review**: `hotfix/next-16.5.3` @ `084813d`. Merge and redeploy are the owner's action. |
-| P0-3 | Dev tooling: remove the `vite` 6.4.3 pin (→ ≥6.4.6), `@vitest/mocker`, `cross-spawn` | – | `pnpm audit --dev` clears critical/high; all suites pass |
-| P0-4 | API dependencies: `@nestjs/platform-fastify`, `zod`, `fastify`, transitive refresh | – | Audit clears; integration suite passes |
-| P0-5 | `nodemailer` 10 (major) | – | Reminder delivery tests pass; separate change |
-| P0-6 | `unzipper` via `exceljs`: establish reachability, then upgrade or override | – | Evidence recorded; staff import tests pass |
+| P0-3 | Dev tooling: remove the `vite` 6.4.3 pin (→ ≥6.4.6), `@vitest/mocker`, `cross-spawn` | – | **Ready for review** (`deps/remediation` @ `6ae5d9b`): dev audit 0 critical / 0 high |
+| P0-4 | API dependencies: `@nestjs/platform-fastify`, `zod`, `fastify`, transitive refresh | – | **Ready for review** (`1efebd6`, `1e8567c`, `5a72631`) |
+| P0-5 | `nodemailer` 10 (major) | Owner: SMTP test container | **Held** (D-008): behaviour changes in 10.x need SMTP verification |
+| P0-6 | `unzipper` via `exceljs`: establish reachability, then upgrade or override | Owner: option | **Held** (D-008): not reachable; no upstream fix |
 | P0-7 | Package 02 recovery: back up the object store (local and S3) with a checksum manifest; restore into a new database and **empty** storage; drill fails when one object is missing | – (S3 test target: Owner) | Plan 06 steps 1–4; phase 0 test: restore original files into empty storage, omitted file fails |
 | P0-8 | Owner second factor: TOTP (owner decision, 19 Dec 2026), recovery codes, session revocation, fresh authentication for sign-off | – | Plan 06 "Private by default"; lost-phone recovery drill |
 | P0-9 | Correct `docs/RAILWAY.md` AI guidance and payload description | Owner | Docs match code and plan section 03 |

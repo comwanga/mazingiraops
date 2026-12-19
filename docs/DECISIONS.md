@@ -66,6 +66,24 @@ Outstanding advisories covered by the exception, and the remediation required:
 | GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249 (moderate) | `minimatch` 10.2.6 (typescript-eslint) | development | ≥11.0.8 |
 | GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (high) | `cross-spawn` 7.0.6 | development | Targeted update (P0-3) |
 
+## D-007 Hosted AI payload restrictions (19 Dec 2026)
+
+- Hosted AI stays configurable but off. The payload rules apply if the owner ever approves a provider.
+- Small-count threshold 5: any attendance status count from 1 to 4 is sent as `"<5"`. Zero and counts of 5 or more are sent as they are. The rule applies to every status, not only absence statuses, so the marker itself reveals nothing about which status is sensitive.
+- `activity` is treated as free text and excluded, alongside `location` and `areasRoads`. Evidence: `createWorkLogSchema` accepts any 3–160-character string, and the web form labels the field "Activity / description".
+- Approval is checked against the database at request time (`status = APPROVED`) rather than taken from the snapshot, which does not record status. With no approval information the work list is empty.
+- The branch is based on `084813d` rather than the current `origin/main`, so it applies cleanly after the hotfix lands.
+
+## D-008 Dependency remediation approach (19 Dec 2026)
+
+- Order changed from the mandate's starting order: unzipper/exceljs was investigated before nodemailer, and source-map-js before the development group, because nodemailer is a major upgrade likely to stop for approval, while the others are small. zod and the Fastify stack stayed first: they are production request handling.
+- Range-scoped `pnpm.overrides` (for example `"fast-uri@>=3.0.0 <3.1.9": "^3.1.9"`) are used for vulnerable transitive packages. `pnpm update -r --depth Infinity <pkg>` was tried for `fast-uri`, `semver` and `@fastify/busboy`: each run also moved rollup, postcss, nanoid, tslib and others, so it is not targeted. The range form leaves non-vulnerable versions alone and is inert once upstream ranges move past it. Added: `@fastify/busboy@<3.2.2`, `cross-spawn@>=7.0.0 <7.1.1`, `fast-uri@>=3.0.0 <3.1.9`, `fast-uri@>=4.0.0 <4.2.3`, `semver@>=7.0.0 <7.8.6`, `source-map-js@<1.2.2`.
+- Version choices: `@nestjs/platform-fastify` 11.2.5, because the advisory recommends it over 11.2.4. `^11.2.5` initially resolved to 11.2.14, so the lockfile was pinned to 11.2.5. The `fastify` override floor follows the existing `>=` pattern (it exists because platform-fastify pins fastify 5.11.3) and resolves to 5.12.10. `source-map-js` uses `~1.2.2` to stay on the patch line (`^` gave 1.3.0). The vite pin moves 6.4.3 → 6.4.6: it was added in #46 (31 Aug 2026), when 6.4.3 was the patched release.
+- Held, owner decision needed:
+  - `unzipper`/`exceljs`. Options: (a) keep, documented as unreachable (recommended until exceljs publishes a fix); (b) override `unzipper` to `^0.12.5`, which changes the dependencies under exceljs's streaming reader with no test exercising it; (c) replace exceljs (new dependency).
+  - `nodemailer` 10. Recommended: upgrade to the current 10.x with a pinned SMTP test container (for example Mailpit) to verify delivery. The container needs owner approval of provenance, licence and maintenance.
+- `minimatch` (development, moderate) stays unresolved until typescript-eslint accepts 11.x.
+
 ## Dependencies
 
-No new project dependencies have been added.
+No new project dependencies have been added. Overrides added are listed in D-008.

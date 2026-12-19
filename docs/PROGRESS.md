@@ -4,18 +4,22 @@ Mandate: pilot Phases 0–3 of `MazingiraOps_Implementation_Plan.md` (v1.0, read
 
 ## Current state
 
-As of 20 Dec 2026. Railway deploys are halted (lapsed subscription); production still serves the pre-hotfix build (D-009, D-015).
+As of 20 Dec 2026. Railway deploys are halted (lapsed subscription); production still serves the pre-hotfix build (D-009, D-015). Nothing has been deployed since; whatever `main` holds deploys when the subscription is restored.
 
-- `main` = `084813d` (signed Next.js hotfix), fast-forwarded on 19 Dec 2026. Not deployed. Post-deployment checks: **open**, deferred until the first successful deploy. Local rehearsal of `main`: passed.
-- Ready for owner review, each a separate package, all local and signed, all on `084813d`:
-  - `ai/hosted-ai-containment` @ `3a0c378`
-  - `deps/remediation` @ `6ae5d9b` (zod, Fastify stack, source-map-js, development tooling)
-  - `deps/nodemailer-10` @ `3c8360c` (on `deps/remediation`: Mailpit tests, nodemailer 10.1.4, test cleanup)
-  - `build/api-prod-image` @ `b94de76` (on `deps/nodemailer-10`)
-  - `phase0/baseline-defect-tests` (defect 4a–4h regression tests and these documents; rebased onto `084813d`)
-- Combined candidate: `integration/phase0-candidate` (local only, not for merging) merges all of the above; results under "Combined integration verification".
+- Merged to `main` by fast-forward after owner instruction, one at a time, each followed by CI on `main` and a local rehearsal (D-017):
+
+  | Order | Pull request | `main` after merge |
+  | --- | --- | --- |
+  | 0 | Next.js hotfix (pushed directly, D-009) | `084813d` |
+  | 1 | #105 dependency remediation | `6ae5d9b` |
+  | 2 | #106 nodemailer 10.1.4 with SMTP tests | `3c8360c` |
+  | 3 | #107 API image, runtime dependencies only | `b94de76` |
+  | 4 | #104 hosted AI containment (rebased; was `3a0c378`) | `9dbbc34` |
+  | 5 | #108 defect tests and these records | this pull request |
+
+- CI on `main`: lint, build, typecheck, unit tests, migrations, seed (twice), integration tests (including SMTP against Mailpit) and the Docker build and runtime smoke pass. The production audit step still fails: 1 high (`unzipper`, D-010) and 1 moderate (`glob`), down from 6 high, 17 moderate and 5 low on `084813d`.
+- Post-deployment checks: **open**, deferred until the first successful deploy.
 - Stopped for an owner decision: `unzipper`/`exceljs` (D-010). Proposal only: repository protection (D-012).
-- Nothing merged since the hotfix: no package has owner review yet (D-015).
 - Not started, by mandate: TOTP (02A), the recovery drill (02B), Phase 1.
 
 ## Emergency package: Next.js hotfix
@@ -448,7 +452,7 @@ Acceptance criteria come from the plan section named. "Owner" items wait for a d
 ## Blockers and owner decisions
 
 1. **Railway subscription (owner):** deploys are halted; production serves the pre-hotfix build. Decide whether to restrict public access to the web service until a deploy is possible. When restored: the agent reports the `main` commit that would deploy and waits (D-015).
-2. **Reviews (owner):** the five packages under "Current state", one pull request each, in this order: hosted AI, dependency remediation, nodemailer, API image, defect tests and documents.
+2. **Reviews:** done; the five packages are merged (see "Current state"). Open Dependabot pull requests: #110 (replaces #103) and #91, not reviewed.
 3. **`unzipper`/`exceljs` (owner):** option (a), (b) or (c) in D-010.
 4. **Repository protection (owner):** the staged proposal above; nothing changed.
 5. **Public repository (owner):** whether `docs/PROGRESS.md` and `docs/DECISIONS.md` (exposure assessment, credential names, reachability notes) should be published.

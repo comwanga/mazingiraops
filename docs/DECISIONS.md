@@ -129,10 +129,6 @@ See `docs/PROGRESS.md`, "Repository protection proposal". Nothing in the reposit
 - Release rehearsal: after each change to `main`, both production images are built from `main` and run locally with Postgres and Redis on a synthetic database, using Railway's pre-deploy steps (`pnpm db:deploy`, then `node packages/database/dist/seed.js`), followed by the post-deployment checks. These results are labelled "local rehearsal" and are never production verification.
 - When the subscription is restored: no deploy by the agent. Report the `main` commit that would deploy, every change merged since `084813d`, and the latest rehearsal; wait for the owner, then run the deferred post-deployment checks.
 
-## Dependencies
-
-No new project dependencies have been added. Overrides added are listed in D-008. Test-only container: Mailpit (D-011).
-
 ## D-016 API image: runtime dependencies only (20 Dec 2026)
 
 - The API image installs production dependencies for `@ward-ops/api` and its workspace packages only, in a separate stage; the build stage is unchanged (`build/api-prod-image`, `b94de76`).
@@ -140,3 +136,16 @@ No new project dependencies have been added. Overrides added are listed in D-008
 - `apps/web` is deleted inside that stage before the install. Observed: with `--filter "@ward-ops/api..."`, pnpm 8.15.9 still installed the web app's production dependencies (next with both SWC builds, react), about 430 MB. Deleting the folder inside the stage keeps the frozen lockfile and changes no file in the repository.
 - Consequence: `pnpm db:migrate-legacy` and `pnpm recovery-drill` no longer run inside the API image (no `tsx`, no full install). Neither is part of deploying. The compiled legacy migrator remains at `apps/api/dist/migration/cli.js`.
 - Not changed: base image, OS packages, paths, `CMD`, `railway.json`, the web image.
+
+## D-017 Merging the Phase 0 packages (owner, 20 Dec 2026)
+
+- The owner asked for the five pull requests to be merged; that instruction is taken as the owner's review. Each went through the D-015 gate one at a time.
+- Method: fast-forward of `main` to the pull request head, as for the hotfix. History stays linear, the commit signatures are kept, and GitHub records each pull request as merged. Stacked pull requests (#106, #107) were retargeted to `main` once their base had merged.
+- #104 and #108 were rebased onto the then-current `main` and re-signed, and their branches were updated with `--force-with-lease`. In both cases the rebased tree is byte-for-byte the tree of the combined candidate that passed the full checks.
+- The production audit step failed on `main` before these merges (28 findings on `084813d`). Each merge lowered the count and none added a failure. "Do not leave `main` failing" is read here as "do not add a failure"; the audit stays red until D-010 is decided.
+- After each merge: CI on `main`, then a local rehearsal of that commit (both images, pre-deploy steps twice, the post-deployment checks, in-image sharp, PDF, Excel and SMTP). All passed. These are local rehearsals, not production verification.
+- Dependabot #98 (nodemailer 10.1.4) was closed as superseded by #106. #103 was replaced by Dependabot with #110.
+
+## Dependencies
+
+No new project dependencies have been added. Overrides added are listed in D-008. Test-only container: Mailpit (D-011).

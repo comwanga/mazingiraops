@@ -44,7 +44,7 @@ Deployment definitions live under [`infrastructure/`](infrastructure/), design a
 - Daily, weekly, monthly, and custom report periods with deterministic aggregation.
 - Immutable finalised reports retained for appraisals and future reference.
 - Print-to-PDF layout and Excel-compatible CSV export.
-- Optional Groq AI narrative drafting with a local deterministic fallback.
+- Deterministic report narrative. Hosted AI drafting exists but is off and needs owner approval before use (`docs/RAILWAY.md`).
 
 ## Technology
 

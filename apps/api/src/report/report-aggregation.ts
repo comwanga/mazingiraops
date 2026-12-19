@@ -810,11 +810,18 @@ export function canonicalSnapshotHash(snapshot: unknown): string {
 // excludes names, IDs, phones, free-text, medical details and challenges.
 // ---------------------------------------------------------------------------
 
+/**
+ * Attendance counts from 1 up to (not including) this threshold are replaced by
+ * a marker before they leave the system, so small groups (for example one
+ * person on sick leave) cannot be singled out.
+ */
+export const AI_SMALL_COUNT_THRESHOLD = 5;
+const AI_SUPPRESSED_COUNT = "<5" as const;
+
+export type AiAttendanceCount = number | typeof AI_SUPPRESSED_COUNT;
+
 export interface AiApprovedWork {
   date: string;
-  activity: string;
-  location: string;
-  areasRoads: string;
   numberOfTrips: number;
   staffCount: number;
   completionStatus: string;
@@ -822,7 +829,7 @@ export interface AiApprovedWork {
 
 export interface AiPayload {
   period: [string, string];
-  attendanceTotals: Record<AttendanceStatus, number>;
+  attendanceTotals: Record<AttendanceStatus, AiAttendanceCount>;
   approvedWork: AiApprovedWork[];
 }
 
@@ -853,24 +860,36 @@ const AI_SYSTEM_PROMPT =
   "Never invent names, quantities, places, activities, causes or recommendations. " +
   "Clearly identify missing information instead of guessing.";
 
+function suppressSmallCount(count: number): AiAttendanceCount {
+  return count > 0 && count < AI_SMALL_COUNT_THRESHOLD ? AI_SUPPRESSED_COUNT : count;
+}
+
 /**
- * Minimized payload sent to the LLM (§8): period, attendance totals and
- * approved-work facts only. Employee names/numbers, phones, descriptions,
- * challenges and evidence references are never included.
+ * The only data that may be sent to a hosted model (§8, docs/RAILWAY.md):
+ * the period, attendance totals with small counts suppressed, and the date,
+ * trip count, staff count and completion status of work logs whose id is in
+ * `approvedWorkLogIds`. Free text (activity, location, areas/roads,
+ * descriptions, challenges), names, identifiers, vehicle ids and evidence
+ * are never included. Work that is not known to be approved is left out.
  */
-export function structuredAiPayload(snapshot: ReportSnapshot): AiPayload {
+export function structuredAiPayload(
+  snapshot: ReportSnapshot,
+  approvedWorkLogIds: ReadonlySet<string>,
+): AiPayload {
+  const attendanceTotals = Object.fromEntries(
+    Object.entries(snapshot.totals).map(([status, count]) => [status, suppressSmallCount(count)]),
+  ) as Record<AttendanceStatus, AiAttendanceCount>;
   return {
     period: [snapshot.startDate, snapshot.endDate],
-    attendanceTotals: snapshot.totals,
-    approvedWork: snapshot.workLogs.map((item) => ({
-      date: item.date,
-      activity: item.activity,
-      location: item.location,
-      areasRoads: item.areasRoads,
-      numberOfTrips: item.numberOfTrips,
-      staffCount: item.staffCount,
-      completionStatus: item.completionStatus,
-    })),
+    attendanceTotals,
+    approvedWork: snapshot.workLogs
+      .filter((item) => approvedWorkLogIds.has(item.id))
+      .map((item) => ({
+        date: item.date,
+        numberOfTrips: item.numberOfTrips,
+        staffCount: item.staffCount,
+        completionStatus: item.completionStatus,
+      })),
   };
 }
 
@@ -882,13 +901,14 @@ export function structuredAiPayload(snapshot: ReportSnapshot): AiPayload {
 export async function aiNarrative(
   snapshot: ReportSnapshot,
   config: AiNarrativeConfig,
+  approvedWorkLogIds: ReadonlySet<string>,
   http: AiHttpClient = globalThis.fetch as unknown as AiHttpClient,
 ): Promise<AiNarrativeResult> {
   const fallback = deterministicNarrative(snapshot.totals, snapshot.workLogs);
   if (!config.enabled || !config.apiKey) {
     return { narrative: fallback, source: "deterministic" };
   }
-  const payload = structuredAiPayload(snapshot);
+  const payload = structuredAiPayload(snapshot, approvedWorkLogIds);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {

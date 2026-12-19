@@ -544,7 +544,11 @@ export class ReportService {
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
     const snapshot = await this.buildSnapshot(auth, input);
-    const { narrative, source } = await aiNarrative(snapshot, this.config.ai);
+    const { narrative, source } = await aiNarrative(
+      snapshot,
+      this.config.ai,
+      await this.approvedWorkLogIdsForAi(snapshot),
+    );
     await this.audit.record({
       action: "REPORT.NARRATIVE_DRAFTED",
       targetType: "Report",
@@ -562,6 +566,23 @@ export class ReportService {
       recommendations: deterministicRecommendations(snapshot.workLogs),
       title: reportTitle(input.kind, snapshot.scopeName),
     };
+  }
+
+  /**
+   * Work logs that may be described to a hosted model: only those approved at
+   * the time of the request. The snapshot also carries SUBMITTED work, which has
+   * not been reviewed and must not leave the system. No query runs when hosted
+   * AI cannot send anything.
+   */
+  private async approvedWorkLogIdsForAi(snapshot: ReportSnapshot): Promise<Set<string>> {
+    if (!this.config.ai.enabled || !this.config.ai.apiKey || snapshot.workLogs.length === 0) {
+      return new Set();
+    }
+    const approved = await this.prisma.client.workLog.findMany({
+      where: { id: { in: snapshot.workLogs.map((item) => item.id) }, status: "APPROVED" },
+      select: { id: true },
+    });
+    return new Set(approved.map((item) => item.id));
   }
 
   async preview(

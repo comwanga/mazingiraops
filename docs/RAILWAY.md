@@ -73,18 +73,21 @@ SMTP_PASSWORD=<SMTP password>
 SMTP_FROM=<approved sender address>
 ```
 
-## Free Groq AI variables
+## Hosted AI drafting (off; do not enable without approval)
 
-Groq offers a rate-limited free plan suitable for light report drafting. Create an account at `https://console.groq.com`, open **API Keys**, and create a new key. Add the key only in Railway; never put it in GitHub or application source code.
+Hosted AI narrative drafting is disabled and must stay disabled. Do not set `AI_ENABLED` or `AI_API_KEY` on any Railway service. Enabling it sends report facts to a third-party model provider. That needs the owner's approval of the provider, its data terms and the payload below (`docs/IMPLEMENTATION_PLAN.md`). The report narrative is always available without it: the application produces a deterministic narrative locally, and the signer can edit it before finalising.
 
-```text
-AI_ENABLED=true
-AI_BASE_URL=https://api.groq.com/openai/v1
-AI_API_KEY=<your Groq API key>
-AI_MODEL=llama-3.1-8b-instant
-```
+AI is off unless `AI_ENABLED` is exactly `true` or `1` **and** `AI_API_KEY` is non-empty. While it is off, the application makes no request to any model provider; automated tests check this with a key present. If either variable is already set on the api service, remove it (and revoke the key at the provider) as an owner action.
 
-The integration sends only the reporting period, attendance totals, and structured approved work facts: date, activity, location, quantity, unit and staff count. It excludes employee names, IDs, phone numbers, attendance rows, medical data, free-text descriptions and challenges. AI output is always a draft and must be reviewed before finalisation. If Groq is unavailable or a free-tier limit is reached, the application automatically produces its local non-AI narrative instead.
+If the owner approves a provider, the only data sent is one JSON object:
+
+| Field | Content |
+| --- | --- |
+| `period` | Report start and end dates |
+| `attendanceTotals` | Count per attendance status (`PRESENT`, `LATE`, `ABSENT`, `OFF_DUTY`, `LEAVE`, `SICK_OFF`, `OFFICIAL_DUTY`); any count from 1 to 4 is sent as `"<5"` |
+| `approvedWork[]` | For each work log in the period that is **approved** at the time of the request: `date`, `numberOfTrips`, `staffCount`, `completionStatus` |
+
+It also carries the fixed system prompt and the model settings (`model`, `temperature`, `max_tokens`). Nothing else is sent: no names, employee numbers, phones, ward or record identifiers, attendance rows, absence or medical data, submitted (unreviewed) work, activity, location, areas or roads, descriptions, challenges, vehicle ids or evidence. AI output is a draft that must be reviewed before finalisation. If the provider fails, the deterministic narrative is used.
 
 ## Backup and object-storage lifecycle
 

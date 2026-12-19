@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import { PrismaClient } from "@ward-ops/database";
 import { LocalObjectStorage } from "../../dist/storage/object-storage.service";
@@ -1055,6 +1055,120 @@ describe("reports (integration)", () => {
     expect(narrative).not.toContain("PERSONAL NAME");
     expect(narrative).not.toContain("20250100100");
     expect(narrative).not.toContain("Ward Supervisor");
+  });
+
+  describe("hosted AI containment", () => {
+    const draftPayload = () => ({
+      scopeType: "WARD",
+      scopeId: makinaWard.id,
+      startDate: MONDAY,
+      endDate: MONDAY,
+      kind: "DAILY",
+    });
+
+    async function withAiApp(
+      ai: { enabled: boolean; apiKey?: string },
+      run: (aiApp: NestFastifyApplication) => Promise<void>,
+    ): Promise<void> {
+      const config = testConfig(TEST_DB_URL);
+      const aiApp = await buildApp({
+        ...config,
+        ai: { ...config.ai, baseUrl: "https://llm.invalid/v1", ...ai },
+      });
+      try {
+        await run(aiApp);
+      } finally {
+        await aiApp.close();
+        vi.unstubAllGlobals();
+      }
+    }
+
+    async function seedMixedWork(): Promise<void> {
+      const presentId = await createEmployee("20250100100", "PERSONAL NAME", makinaWard.id);
+      const session = await createSession(makinaWard.id, MONDAY);
+      await createAttendance(presentId, session.id, makinaWard.id, MONDAY, "PRESENT");
+      await createApprovedWorkLog(makinaWard.id, MONDAY, { numberOfTrips: 3, staffCount: 7 });
+      await createApprovedWorkLog(makinaWard.id, MONDAY, {
+        status: "SUBMITTED",
+        activity: "Unreviewed collection",
+        location: "Unreviewed site",
+        numberOfTrips: 11,
+      });
+    }
+
+    it("sends only suppressed totals and numeric facts of approved work", async () => {
+      await seedMixedWork();
+      const bodies: string[] = [];
+      const fetchStub = vi.fn(async (_url: string, init: { body: string }) => {
+        bodies.push(init.body);
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "Draft." } }] }) };
+      });
+      await withAiApp({ enabled: true, apiKey: "synthetic-test-key" }, async (aiApp) => {
+        vi.stubGlobal("fetch", fetchStub);
+        const draft = await api(aiApp, {
+          method: "POST",
+          url: "/api/v1/reports/ai-draft",
+          cookie: reviewer.cookie,
+          csrf: reviewer.csrf,
+          payload: draftPayload(),
+        });
+        expect(draft.statusCode).toBe(201);
+        expect((draft.json() as Record<string, any>).narrativeSource).toBe("ai");
+      });
+
+      expect(fetchStub).toHaveBeenCalledTimes(1);
+      expect(fetchStub.mock.calls[0][0]).toBe("https://llm.invalid/v1/chat/completions");
+      const sent = JSON.parse(bodies[0]) as { messages: Array<{ role: string; content: string }> };
+      expect(JSON.parse(sent.messages[1].content)).toStrictEqual({
+        period: [MONDAY, MONDAY],
+        attendanceTotals: {
+          PRESENT: "<5",
+          LATE: 0,
+          ABSENT: 0,
+          OFF_DUTY: 0,
+          LEAVE: 0,
+          SICK_OFF: 0,
+          OFFICIAL_DUTY: 0,
+        },
+        approvedWork: [
+          { date: MONDAY, numberOfTrips: 3, staffCount: 7, completionStatus: "COMPLETE" },
+        ],
+      });
+      for (const text of [
+        "PERSONAL NAME",
+        "20250100100",
+        "Drainage desilting",
+        "Makina Market area",
+        "Moktar Daddah Road",
+        "Unreviewed",
+        "Rain delayed",
+        makinaWard.id,
+      ]) {
+        expect(bodies[0]).not.toContain(text);
+      }
+    });
+
+    it("makes no outbound request when AI is disabled, even with a key configured", async () => {
+      await seedMixedWork();
+      const fetchStub = vi.fn(async () => {
+        throw new Error("unexpected outbound request");
+      });
+      await withAiApp({ enabled: false, apiKey: "synthetic-test-key" }, async (aiApp) => {
+        vi.stubGlobal("fetch", fetchStub);
+        const draft = await api(aiApp, {
+          method: "POST",
+          url: "/api/v1/reports/ai-draft",
+          cookie: reviewer.cookie,
+          csrf: reviewer.csrf,
+          payload: draftPayload(),
+        });
+        expect(draft.statusCode).toBe(201);
+        const body = draft.json() as Record<string, any>;
+        expect(body.narrativeSource).toBe("deterministic");
+        expect(body.narrative).toContain("work activities were recorded");
+      });
+      expect(fetchStub).not.toHaveBeenCalled();
+    });
   });
 
   // -- Period validation -------------------------------------------------------

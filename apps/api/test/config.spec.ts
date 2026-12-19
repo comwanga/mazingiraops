@@ -27,6 +27,16 @@ describe("loadConfig", () => {
     expect(config.ai.enabled).toBe(false);
   });
 
+  it("keeps hosted AI off unless AI_ENABLED is explicitly true, even with a key present", () => {
+    const base = { DATABASE_URL: "postgresql://u:p@localhost:5432/db", AI_API_KEY: "placeholder" };
+    for (const value of [undefined, "", "false", "0", "no", "off", "TRUE", "yes", " true"]) {
+      const config = loadConfig({ ...base, ...(value === undefined ? {} : { AI_ENABLED: value }) });
+      expect(config.ai.enabled, `AI_ENABLED=${String(value)}`).toBe(false);
+    }
+    expect(loadConfig({ ...base, AI_ENABLED: "true" }).ai.enabled).toBe(true);
+    expect(loadConfig({ ...base, AI_ENABLED: "1" }).ai.enabled).toBe(true);
+  });
+
   it("loads optional Redis configuration and bounded dashboard TTL", () => {
     const config = loadConfig({
       DATABASE_URL: "postgresql://u:p@localhost:5432/db",

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AI_SMALL_COUNT_THRESHOLD,
   AiHttpClient,
   ReportPhotoRef,
   ReportSnapshot,
@@ -231,41 +232,102 @@ describe("report aggregation (§25, §26, ADR-0007)", () => {
       };
     }
 
-    it("includes only period, totals and approved-work facts", () => {
-      const payload = structuredAiPayload(snapshotWithWork());
-      expect(payload.period).toEqual(["2026-01-05", "2026-01-05"]);
-      expect(payload.attendanceTotals).toEqual({
-        PRESENT: 3,
-        LATE: 0,
-        ABSENT: 0,
-        OFF_DUTY: 0,
-        SICK_OFF: 0,
-        LEAVE: 0,
-        OFFICIAL_DUTY: 0,
-      });
-      expect(payload.approvedWork).toHaveLength(1);
-      expect(payload.approvedWork[0]).toEqual({
-        date: "2026-01-05",
-        activity: "Drainage desilting",
-        location: "Makina Market area",
-        areasRoads: "Moktar Daddah Road",
-        numberOfTrips: 4,
-        staffCount: 6,
-        completionStatus: "INCOMPLETE",
+    function withSecondWorkLog(snapshot: ReportSnapshot): ReportSnapshot {
+      return {
+        ...snapshot,
+        workLogs: [
+          ...snapshot.workLogs,
+          {
+            ...snapshot.workLogs[0],
+            id: "wl2",
+            activity: "Unreviewed garbage collection",
+            location: "Kibra Drive",
+            areasRoads: "Lane 4",
+            numberOfTrips: 9,
+            staffCount: 2,
+            completionStatus: "COMPLETE",
+          },
+        ],
+      };
+    }
+
+    it("sends exactly the period, suppressed totals and numeric facts of approved work", () => {
+      const snapshot = snapshotWithWork();
+      snapshot.totals.PRESENT = 12;
+      snapshot.totals.LATE = 5;
+      snapshot.totals.SICK_OFF = 1;
+      snapshot.totals.LEAVE = 4;
+      const payload = structuredAiPayload(snapshot, new Set(["wl1"]));
+      expect(payload).toStrictEqual({
+        period: ["2026-01-05", "2026-01-05"],
+        attendanceTotals: {
+          PRESENT: 12,
+          LATE: 5,
+          ABSENT: 0,
+          OFF_DUTY: 0,
+          LEAVE: "<5",
+          SICK_OFF: "<5",
+          OFFICIAL_DUTY: 0,
+        },
+        approvedWork: [
+          {
+            date: "2026-01-05",
+            numberOfTrips: 4,
+            staffCount: 6,
+            completionStatus: "INCOMPLETE",
+          },
+        ],
       });
     });
 
-    it("excludes employee numbers, phones, descriptions, challenges and evidence", () => {
-      const payload = structuredAiPayload(snapshotWithWork());
-      const serialized = JSON.stringify(payload);
-      expect(serialized).not.toContain("descript");
-      expect(serialized).not.toContain("challenges");
-      expect(serialized).not.toContain("Rain delayed");
-      expect(serialized).not.toContain("outstandingWork");
-      expect(serialized).not.toContain("objects/ev1");
-      expect(serialized).not.toContain("evidence");
-      expect(serialized).not.toContain("employeeNumber");
-      expect(serialized).not.toContain("phone");
+    it("suppresses every attendance count from 1 to below the threshold", () => {
+      expect(AI_SMALL_COUNT_THRESHOLD).toBe(5);
+      for (let count = 0; count <= AI_SMALL_COUNT_THRESHOLD + 1; count += 1) {
+        const snapshot = snapshotWithWork();
+        snapshot.totals.PRESENT = 20;
+        snapshot.totals.SICK_OFF = count;
+        const sent = structuredAiPayload(snapshot, new Set()).attendanceTotals.SICK_OFF;
+        expect(sent).toBe(count > 0 && count < AI_SMALL_COUNT_THRESHOLD ? "<5" : count);
+      }
+    });
+
+    it("omits work that is not approved, failing closed when no approval is known", () => {
+      const snapshot = withSecondWorkLog(snapshotWithWork());
+      expect(structuredAiPayload(snapshot, new Set(["wl1"])).approvedWork).toHaveLength(1);
+      expect(structuredAiPayload(snapshot, new Set(["wl2"])).approvedWork).toStrictEqual([
+        { date: "2026-01-05", numberOfTrips: 9, staffCount: 2, completionStatus: "COMPLETE" },
+      ]);
+      expect(structuredAiPayload(snapshot, new Set()).approvedWork).toStrictEqual([]);
+    });
+
+    it("never sends free text, identifiers, names or evidence", () => {
+      const snapshot = withSecondWorkLog(snapshotWithWork());
+      const serialized = JSON.stringify(structuredAiPayload(snapshot, new Set(["wl1", "wl2"])));
+      for (const text of [
+        "Drainage desilting",
+        "Unreviewed garbage collection",
+        "Makina Market area",
+        "Kibra Drive",
+        "Moktar Daddah Road",
+        "Lane 4",
+        "Desilted open drains",
+        "Rain delayed",
+        "Makina",
+        "wl1",
+        "cly0",
+        "objects/ev1",
+        "activity",
+        "location",
+        "areasRoads",
+        "descript",
+        "challenges",
+        "outstandingWork",
+        "evidence",
+        "employeeNumber",
+        "phone",
+      ]) {
+        expect(serialized).not.toContain(text);
+      }
     });
   });
 
@@ -292,14 +354,99 @@ describe("report aggregation (§25, §26, ADR-0007)", () => {
     };
 
     it("uses the deterministic fallback when AI is disabled", async () => {
-      const result = await aiNarrative(emptySnapshot, { ...aiConfig, enabled: false });
+      const result = await aiNarrative(emptySnapshot, { ...aiConfig, enabled: false }, new Set());
       expect(result.source).toBe("deterministic");
       expect(result.narrative).toBe(deterministicNarrative(emptySnapshot.totals, []));
     });
 
     it("uses the deterministic fallback when no API key is configured", async () => {
-      const result = await aiNarrative(emptySnapshot, { ...aiConfig, apiKey: undefined });
+      const result = await aiNarrative(emptySnapshot, { ...aiConfig, apiKey: undefined }, new Set());
       expect(result.source).toBe("deterministic");
+    });
+
+    describe("disabled configuration never transmits", () => {
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      const disabledConfigs = [
+        ["AI disabled with a key present", { ...aiConfig, enabled: false }],
+        ["AI enabled without a key", { ...aiConfig, apiKey: undefined }],
+        ["AI enabled with an empty key", { ...aiConfig, apiKey: "" }],
+        ["AI disabled without a key", { ...aiConfig, enabled: false, apiKey: undefined }],
+      ] as const;
+
+      for (const [name, config] of disabledConfigs) {
+        it(`makes no request: ${name}`, async () => {
+          const globalFetch = vi.fn(async () => {
+            throw new Error("unexpected outbound request");
+          });
+          vi.stubGlobal("fetch", globalFetch);
+          const injected = vi.fn<AiHttpClient>();
+
+          const viaDefault = await aiNarrative(emptySnapshot, config, new Set());
+          const viaInjected = await aiNarrative(emptySnapshot, config, new Set(), injected);
+
+          expect(globalFetch).not.toHaveBeenCalled();
+          expect(injected).not.toHaveBeenCalled();
+          for (const result of [viaDefault, viaInjected]) {
+            expect(result.source).toBe("deterministic");
+            expect(result.narrative).toBe(deterministicNarrative(emptySnapshot.totals, []));
+          }
+        });
+      }
+    });
+
+    it("sends only the system prompt and the minimized payload", async () => {
+      const snapshot: ReportSnapshot = {
+        ...emptySnapshot,
+        totals: { ...emptyTotals(), PRESENT: 7, SICK_OFF: 2 },
+        workLogs: [
+          {
+            id: "wl1",
+            wardId: "w1",
+            wardName: "Makina",
+            date: "2026-01-05",
+            activity: "Drainage desilting",
+            location: "Makina Market area",
+            areasRoads: "Moktar Daddah Road",
+            description: "Desilted open drains",
+            numberOfTrips: 4,
+            wasteTransferInvolved: false,
+            truckId: "T-161",
+            backhoeId: null,
+            cleanupDone: false,
+            cleanupStakeholders: null,
+            climateTeamCount: 0,
+            staffCount: 6,
+            challenges: null,
+            suggestedSolutions: null,
+            completionStatus: "COMPLETE",
+            outstandingWork: null,
+            photos: [],
+          },
+        ],
+      };
+      const bodies: string[] = [];
+      const http: AiHttpClient = async (_url, init) => {
+        bodies.push(init.body);
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "Draft." } }] }) };
+      };
+      await aiNarrative(snapshot, aiConfig, new Set(["wl1"]), http);
+      const sent = JSON.parse(bodies[0]) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      expect(Object.keys(sent).sort()).toEqual(["max_tokens", "messages", "model", "temperature"]);
+      expect(sent.messages.map((message) => message.role)).toEqual(["system", "user"]);
+      expect(JSON.parse(sent.messages[1].content)).toStrictEqual({
+        period: ["2026-01-05", "2026-01-05"],
+        attendanceTotals: { ...emptyTotals(), PRESENT: 7, SICK_OFF: "<5" },
+        approvedWork: [
+          { date: "2026-01-05", numberOfTrips: 4, staffCount: 6, completionStatus: "COMPLETE" },
+        ],
+      });
+      expect(bodies[0]).not.toContain("T-161");
+      expect(bodies[0]).not.toContain("Makina");
     });
 
     it("POSTs the minimized payload and returns the model content", async () => {
@@ -313,7 +460,7 @@ describe("report aggregation (§25, §26, ADR-0007)", () => {
           }),
         };
       };
-      const result = await aiNarrative(emptySnapshot, aiConfig, http);
+      const result = await aiNarrative(emptySnapshot, aiConfig, new Set(), http);
       expect(result.source).toBe("ai");
       expect(result.narrative).toBe("AI drafted narrative.");
       expect(requests[0].url).toBe("https://llm.test/v1/chat/completions");
@@ -327,7 +474,7 @@ describe("report aggregation (§25, §26, ADR-0007)", () => {
 
     it("falls back when the upstream request fails", async () => {
       const http: AiHttpClient = async () => ({ ok: false, json: async () => ({}) });
-      const result = await aiNarrative(emptySnapshot, aiConfig, http);
+      const result = await aiNarrative(emptySnapshot, aiConfig, new Set(), http);
       expect(result.source).toBe("deterministic");
     });
 
@@ -336,7 +483,7 @@ describe("report aggregation (§25, §26, ADR-0007)", () => {
         ok: true,
         json: async () => ({ choices: [] }),
       });
-      const result = await aiNarrative(emptySnapshot, aiConfig, http);
+      const result = await aiNarrative(emptySnapshot, aiConfig, new Set(), http);
       expect(result.source).toBe("deterministic");
     });
 
@@ -344,7 +491,7 @@ describe("report aggregation (§25, §26, ADR-0007)", () => {
       const http: AiHttpClient = async () => {
         throw new Error("network down");
       };
-      const result = await aiNarrative(emptySnapshot, aiConfig, http);
+      const result = await aiNarrative(emptySnapshot, aiConfig, new Set(), http);
       expect(result.source).toBe("deterministic");
       expect(result.narrative).toBe(deterministicNarrative(emptySnapshot.totals, []));
     });

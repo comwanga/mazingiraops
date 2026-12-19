@@ -137,12 +137,9 @@ describe("leave reminder email delivery over SMTP (integration)", () => {
     wardId = (await prisma.ward.findUniqueOrThrow({ where: { code: "MAKINA" } })).id;
   });
 
-  afterAll(async () => {
-    await prisma?.$disconnect();
-  });
-
-  beforeEach(async () => {
-    await resetAuthData(prisma);
+  // Spec files share one database. Leave no staff or leave rows behind: other
+  // specs delete employees without first deleting their absence requests.
+  async function clearReminderData(): Promise<void> {
     await prisma.reminderDelivery.deleteMany();
     await prisma.documentClassification.deleteMany();
     await prisma.document.deleteMany();
@@ -151,6 +148,19 @@ describe("leave reminder email delivery over SMTP (integration)", () => {
     await prisma.attendanceSession.deleteMany();
     await prisma.employeeProfile.deleteMany();
     await prisma.employee.deleteMany();
+  }
+
+  afterAll(async () => {
+    if (prisma) {
+      await clearReminderData();
+      await resetAuthData(prisma);
+      await prisma.$disconnect();
+    }
+  });
+
+  beforeEach(async () => {
+    await resetAuthData(prisma);
+    await clearReminderData();
     await mailpit("/api/v1/messages", { method: "DELETE" });
   });
 

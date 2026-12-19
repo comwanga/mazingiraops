@@ -50,9 +50,9 @@ December 2026 advisories (fixed in 16.5.2): applicability from code evidence.
 | GHSA-v3w4-h9c5-whmh (moderate) middleware bypass via duplicate query params | matcher with query conditions guarding the destination | Matcher is path-only; middleware only redirects when no cookie; the API authorizes every request | No |
 | GHSA-ccxq-p9j9-rxm5 (moderate) Turbopack font fetching | `next/font/google` | Not used | No |
 
-Earlier advisories that drove the hotfix: GHSA-2464-fhr4-w9xw (critical, fixed 16.4.1) is a libvips memory bug reached through the optimizer when sharp is older than 0.35.5 on glibc Linux. All three preconditions held in the baseline production image (glibc 2.36, sharp 0.35.4, optimizer enabled via `next/image` in `BrandLogo.tsx`, `/_next/image` outside the middleware matcher). No unauthenticated route serving attacker-controlled images was found, so practical exploitability was not established; it has to be treated as exposed until deployed. Only `BRANDING.logo` (a static PNG) is passed to `next/image`; no SVG or user-supplied image is.
+Earlier advisories that drove the hotfix: GHSA-2464-fhr4-w9xw (critical; CVSS 4.0 9.5 per the GitHub advisory record, CVSS 3.1 10.0 per the owner — the GitHub record carries no 3.1 score, so that figure is not verified here) is a memory-safety bug in sharp/libvips reached through the Next.js image optimizer on glibc Linux when sharp is older than 0.35.5. Affected Next.js ranges: ≥10.0.0 ≤15.5.27 and >16.0.0 ≤16.4.0. All preconditions held in the baseline production image (glibc 2.36, sharp 0.35.4, optimizer enabled via `next/image` in `BrandLogo.tsx`, `/_next/image` outside the middleware matcher). No unauthenticated route serving attacker-controlled images was found, so practical exploitability was not established; it has to be treated as exposed until the fix is deployed. Only `BRANDING.logo` (a static PNG) is passed to `next/image`; no SVG or user-supplied image is. The separate sharp advisory GHSA-wq5f-xc86-pv6w (high, librsvg, SVG input) also clears with sharp 0.35.6; the API only calls sharp after `detectType` accepts JPEG or PNG magic bytes (`image-pipeline.ts:45-58`), so SVG does not reach it there.
 
-Upgrade notes (nextjs.org/blog/next-16-4, /next-16-5, /docs/app/guides/upgrading, read 19 Dec 2026): no breaking-change section; nothing on middleware semantics, Route Handlers, HEAD, image defaults, standalone output, Node minimum or headers. Default-on changes that touch this app: Turbopack GC (build cache only), upgrade nudges in `next build` output, React 19.3 (already installed). The posts do not contain the statement that middleware is not an authorization boundary; that wording comes from the mandate and was not found in these sources.
+Upgrade notes (nextjs.org/blog/next-16-4, /next-16-5, /docs/app/guides/upgrading, read 19 Dec 2026): no breaking-change section; nothing on middleware semantics, Route Handlers, HEAD, image defaults, standalone output, Node minimum or headers. Default-on changes that touch this app: Turbopack GC (build cache only), upgrade nudges in `next build` output, React 19.3 (already installed). Correction (owner, 19 Dec 2026, confirmed by reading the page): the statement "Proxy is not an authorization boundary" comes from the Next.js December 2026 security release post (https://nextjs.org/blog/december-2026-security-release, 15 Dec 2026), under "Classification of Proxy (middleware) bypasses", which also says proxy bypasses are no longer classified as vulnerabilities and recommends authorization "close to the data". It is not in the 16.4 or 16.5 release notes or in the advisories. This application already authorizes in the API (inventory below), which is the pattern the post recommends.
 
 ### Authorization inventory (report only, no changes)
 
@@ -63,7 +63,58 @@ Upgrade notes (nextjs.org/blog/next-16-4, /next-16-5, /docs/app/guides/upgrading
 
 ### Rollback
 
-Revert `084813d` (or redeploy the previous Railway deployment). There is no schema or data change, so rollback restores next 16.3.5 / sharp 0.35.4 and with them the vulnerabilities.
+Revert `084813d` (or redeploy the previous Railway deployment). There is no schema or data change, so rollback restores next 16.3.5 / sharp 0.35.4 and with them the vulnerabilities. If rollback to an affected image becomes unavoidable, restrict public exposure of the web service until a corrected image is available.
+
+### Release (owner approved 19 Dec 2026)
+
+- Approved as an isolated emergency release on a red audit; the exception covers only the advisories already reported (D-006). Nothing else is added to the release.
+- Release route: the owner merges and deploys (option B). The mandate text carried both options; pushing to `main` deploys production, so the agent did not push.
+- Pre-release checks (19 Dec 2026, directly observed): `origin/main` is still `ba11ebe833`; `hotfix/next-16.5.3` is exactly one commit ahead (`084813d`), with a good ED25519 signature; the diff touches only `apps/web/package.json`, `package.json` and `pnpm-lock.yaml`; the working tree is clean apart from the untracked plan files.
+- Pre-deploy step: `prisma migrate deploy` then the seed. The hotfix adds no migration and does not touch the seed. Known existing risk: the seed reconciles `SYSTEM_ADMIN` capabilities on every run (defect 4b); this deploy runs it again, as every deploy has.
+- Branch protection (directly observed, report only): classic branch protection is not set on `main`. The only ruleset, `ward` (active), has an empty `ref_name.include` list, so GitHub applies none of its rules — pull request with code-owner review, required check `Lint / typecheck / test / build`, CodeQL, non-fast-forward, deletion — to `main` or any branch (`GET rules/branches/main` returns `[]`). The intended release gate is therefore not enforced by GitHub. Fixing the ruleset is the owner's decision.
+
+### Precautionary exposure assessment (report only)
+
+Window start, from repository and GitHub deployment records:
+
+- The web image has used `node:*-bookworm-slim` (glibc) since `75463ad` (15 Aug 2026), with a vulnerable sharp at every commit (0.34.5 → 0.35.3 → 0.35.4) and `next/image` in use from the first commit. Next.js went 15.5.23 → 16.3.4 → 16.3.5, all inside the affected ranges.
+- Before 19 Aug the root `railway.json` built the Python service (`Dockerfile`) and then `infrastructure/Dockerfile.api`. `e562138` (19 Aug 2026, 20:53 UTC) first pointed Railway at `infrastructure/Dockerfile.web`, and the first "Mazingiraops / production" deployment record (railway-app, 20:54 UTC) is for that commit. `db0113d` (19 Aug) then added `infrastructure/railway.web.json`.
+- Likely start of exposure: **19 Aug 2026 ~20:54 UTC**, about eight weeks before the advisory was published (14 Oct 2026) and continuing until the hotfix is live. Treat the whole period as the window, not just the time since publication or since 16.3.5 (21 Sep).
+- 33 PR preview environments also ran (17 Aug – 21 Sep); all are now `inactive`. Whether they built the web image and were publicly reachable is not shown.
+- What the repository cannot show: whether each deployment record actually reached the web service and succeeded; any web service settings made in the Railway dashboard (which can override `railway.json`); when the custom domain was attached; what traffic reached `/_next/image`.
+
+Logs: preserve all Railway deployment, build and HTTP logs for the web and API services, Postgres and Redis logs, and the GitHub audit log, before rotating anything or redeploying repeatedly. Look for `/_next/image` requests whose `url` is not the logo, unusual `w`/`q` values, crashes or restarts of the web service, and outbound connections from it. Railway's retention may not cover the full window. Not finding anything suspicious does not prove there was no compromise.
+
+Credential inventory (repository evidence only; no values read):
+
+| Name | Service | Protects | Rotate | Breaks during rotation |
+| --- | --- | --- | --- | --- |
+| `API_INTERNAL_URL`, `NEXT_PUBLIC_API_URL` | web | Not secret (API address) | – | – |
+| `NODE_ENV`, `APP_ENV`, `PORT`, `HOSTNAME`, Railway-injected `RAILWAY_*` | web | Not secret | – | – |
+| Session cookie `ward_session` (DB row, token stored hashed) | data passing through web | Every signed-in account | Revoke all sessions (`UserSession.revokedAt`) after the hotfix | Everyone signs in again |
+| User passwords | data passing through web (the proxy forwards login and password-change bodies) | Every account, including the owner | Force password change for every account, owner first | Users must reset |
+| `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`) | api; scripts use `RAILWAY_PG_URL` | All records | Regenerate the Postgres password in Railway; the reference variable updates; redeploy api | API down until redeploy; backups/scripts using the old URL fail |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (+ `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`) | api | Evidence photos, medical documents, report PDFs | Create a second key, switch, redeploy, delete the old key | Uploads/downloads fail between the switch and redeploy |
+| `REDIS_URL` (`${{Redis.REDIS_URL}}`) | api | Dashboard cache, login throttling | Regenerate the Redis password; redeploy | Falls back to PostgreSQL and the in-process limiter |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | api (optional) | Reminder mail sender | Rotate at the provider; redeploy | Reminders stay queued |
+| `AI_API_KEY` | api (optional) | Groq account | Revoke at Groq; prefer removing it (AI package) | AI drafts fall back to deterministic text |
+| `OWNER_SETUP_TOKEN`, `BOOTSTRAP_ADMIN_EMAIL/PASSWORD/NAME` | api | First administrator creation | Should already be removed (`docs/RAILWAY.md`); remove if present | Nothing once the owner exists |
+| Railway account, project tokens, GitHub integration | platform | Deploys, all variables | Review members, tokens and the GitHub app; enforce 2FA | – |
+| `GITHUB_TOKEN` in `production-status.yml` | CI | Deployment statuses | Ephemeral per run | – |
+
+What a compromised web process could have reached (inference from code, not observed): every request and response passing through the proxy (session cookies, passwords at sign-in and change, uploaded evidence and medical documents, report PDFs and exports); the API over private networking with the same authority as those requests; Postgres and Redis hosts on the private network, but only with their passwords, which the repository does not place on the web service. The web service's runtime image holds only the standalone build (`Dockerfile.web` runtime stage), not the source tree.
+
+Cannot be verified from the repository: the actual variables on each Railway service (including shared variables that could put API credentials on the web service), whether bootstrap or setup variables are still set, whether `AI_ENABLED` is on, the S3 provider and key scope, Railway log retention, and team membership.
+
+Recommended sequence (owner actions; nothing rotated here):
+
+1. Preserve logs.
+2. Deploy the hotfix. Rotating earlier leaves the hole open to collect the new secrets.
+3. Revoke all sessions and force password changes, owner first. This covers the data that most certainly passed through the web process.
+4. Check the web service's variable list. If it holds any API, database, storage or shared credential, rotate those immediately, highest privilege first: `DATABASE_URL`, then S3 keys, Redis, SMTP and AI.
+5. Remove leftover `OWNER_SETUP_TOKEN` and bootstrap variables, and the AI key if hosted AI is not approved.
+6. Otherwise rotate the API credentials in the same order as a precaution during a quiet period, one at a time with a health check after each, because each needs an API redeploy.
+7. Review Railway and GitHub access: members, tokens, and the GitHub app.
 
 ## Initial assessment (mandate section 4)
 

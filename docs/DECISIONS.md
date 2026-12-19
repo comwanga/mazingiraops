@@ -41,6 +41,31 @@ Code, `.env.example` and `infrastructure/docker-compose.yml` default `AI_ENABLED
 - `next` 16.5 adds the optional `@next/safe-image-optimization` platform packages (used only with `experimental.imgOptSafeMode`, which is not enabled). They are dependencies of next itself, not new project dependencies.
 - The December advisories are missing from the GitHub global advisory database that `pnpm audit` uses. Applicability was assessed from the Next.js repository advisories and code evidence (`docs/PROGRESS.md`).
 
+## D-006 Emergency release on a red audit (owner, 19 Dec 2026)
+
+- The owner approved `084813d` as an isolated emergency release although `pnpm audit --prod --audit-level high` fails. The exception covers only the advisories already reported, listed below; every non-audit check must pass. Any new or unexpected security finding requires reassessment before release. Nothing else (including zod and `@nestjs/platform-fastify`) goes into this release.
+- GHSA-2464-fhr4-w9xw is cited as critical, CVSS 4.0 9.5 (GitHub advisory record) and CVSS 3.1 10.0 (owner; the GitHub record carries no 3.1 score).
+- Released by the owner (option B). Post-deploy verification results are recorded after the owner confirms the deploy.
+
+Outstanding advisories covered by the exception, and the remediation required:
+
+| Advisory | Package (path) | Scope | Remediation |
+| --- | --- | --- | --- |
+| GHSA-v53p-9fqp-m79j, GHSA-prgh-xp8r-p3m5 (high); GHSA-39m8-27wv-hr27, GHSA-4ffr-jq9g-5ffx, GHSA-4g23-2xm8-66gc, GHSA-6vj9-mwq6-2f5v, GHSA-85x2-q946-cp5h, GHSA-8c8m-p3m8-cjg8, GHSA-8vvx-rff5-p5rq, GHSA-g57g-f23g-4646, GHSA-g73g-hqqh-jr95, GHSA-m943-m63m-w62w (moderate) | `nodemailer` 9.1.1 (api) | production | Major upgrade to ≥10.1.4, review call sites (P0-5) |
+| GHSA-9c5c-9qcx-q35q (high) | `@nestjs/platform-fastify` 11.2.1 (api) | production | 11.2.4 (P0-4) |
+| GHSA-mrhx-c7xc-m3w5 (high) | `zod` 4.6.5 (validation, api, web) | production | 4.6.6 (P0-4) |
+| GHSA-2756-j7rr-9464 (high) | `unzipper` 0.10.14 (api › exceljs) | production | Find whether untrusted archives reach it; exceljs update or override (P0-4) |
+| GHSA-68fv-2mgg-jv7q (high) | `source-map-js` 1.2.1 (web › next › postcss; dev: vitest › vite › postcss) | production per audit | 1.2.2; verify whether it ships in the web image |
+| GHSA-gxm5-99cw-xjw9 (moderate) | `@fastify/busboy` 3.2.1 (api › @fastify/multipart) | production | ≥3.2.2 |
+| GHSA-389g-gv7q-r4x8 (low) | `fastify` 5.12.5 (api) | production | ≥5.12.6 |
+| GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr (moderate); GHSA-333x-w4r6-6crp, GHSA-xhq7-xmqj-769h (low) | `fast-uri` 3.1.8, 4.2.1 (api › fastify) | production | ≥3.1.9 / ≥4.2.3 |
+| GHSA-c6wh-w8c3-cv3g (moderate) | `glob` 7.2.3 (api › exceljs) | production | With the exceljs decision |
+| GHSA-rfgr-cjwv-66j6 (moderate) | `semver` 7.8.5 (api › fastify; dev › typescript-eslint) | production and development | ≥7.8.6 |
+| GHSA-p4f5-76q4-ffq7 (critical), GHSA-587h-7wmj-h5pm (high), GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw, GHSA-rq7h-c2jc-7f22 (moderate), GHSA-9jrq-w75r-8gcw (low) | `vite` 6.4.3 (root override; vitest) | development | Find why it is pinned; ≥6.4.6 (P0-3) |
+| GHSA-qxg6-89mg-rqv8, GHSA-xp26-3454-mjgp (moderate) | `@vitest/mocker` 4.1.11 | development | vitest ≥4.1.12 |
+| GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249 (moderate) | `minimatch` 10.2.6 (typescript-eslint) | development | ≥11.0.8 |
+| GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (high) | `cross-spawn` 7.0.6 | development | Targeted update (P0-3) |
+
 ## Dependencies
 
 No new project dependencies have been added.

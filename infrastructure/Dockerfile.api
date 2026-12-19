@@ -19,6 +19,23 @@ RUN pnpm db:generate \
   && pnpm --filter @ward-ops/database build \
   && pnpm --filter @ward-ops/api build
 
+# Runtime dependencies only: the API and the workspace packages it uses, without
+# development dependencies or the web app's packages. The Prisma CLI is a runtime
+# dependency because the pre-deploy step runs `prisma migrate deploy`. The web app
+# is removed first: with --filter alone, pnpm 8 still installs its dependencies.
+FROM node:24-bookworm-slim AS prod-deps
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openssl \
+  && rm -rf /var/lib/apt/lists/* \
+  && corepack enable \
+  && corepack prepare pnpm@8.15.9 --activate
+WORKDIR /app
+COPY . .
+RUN rm -rf apps/web \
+  && pnpm install --frozen-lockfile --prod --filter "@ward-ops/api..."
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
+RUN pnpm db:generate
+
 FROM node:24-bookworm-slim AS runtime
 RUN corepack enable \
   && corepack prepare pnpm@8.15.9 --activate \
@@ -29,7 +46,11 @@ ENV NODE_ENV=production
 ENV APP_ENV=production
 ENV SECURE_COOKIES=true
 WORKDIR /app
-COPY --from=build /app ./
+COPY --from=prod-deps /app ./
+COPY --from=build /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=build /app/packages/validation/dist ./packages/validation/dist
+COPY --from=build /app/packages/database/dist ./packages/database/dist
+COPY --from=build /app/apps/api/dist ./apps/api/dist
 USER node
 EXPOSE 4000
 CMD ["sh", "-c", "pnpm db:deploy && node packages/database/dist/seed.js && exec node apps/api/dist/main.js"]

@@ -4,8 +4,66 @@ Mandate: pilot Phases 0–3 of `MazingiraOps_Implementation_Plan.md` (v1.0, read
 
 ## Current state
 
-- Phase 0, initial assessment complete (19 Dec 2026). Waiting for the owner's decisions listed under Blockers.
+- Phase 0, initial assessment complete (19 Dec 2026). Owner decision: TOTP is the second factor.
+- Emergency Next.js hotfix ready for owner review (19 Dec 2026): branch `hotfix/next-16.5.3`, commit `084813d930c2fdf1ee28a0c06023fabcd4b30cf6` (signed), on `origin/main` (`ba11ebe833`). Not pushed or deployed.
 - Work branch: `phase0/baseline-defect-tests` (local, not pushed), based on `main` at `ba11ebe833`.
+
+## Emergency package: Next.js hotfix
+
+Railway deploys `main`: `docs/RAILWAY.md:6` ("Select `main` as the production branch and enable automatic deployments"), and `.github/workflows/production-status.yml` reconciles `railway-app[bot]` production deployments (mazingiraops.xyz) against the current `main` commit. A merge to `main` therefore redeploys both the api and web services.
+
+Change: `apps/web/package.json` next `^16.3.5` → `^16.5.3`; root `pnpm.overrides` sharp `>=0.35.4` → `>=0.35.6`; lockfile (next, `@next/*`, `@swc/helpers`, sharp and `@img/*` binaries, `semver` 7.8.6 for sharp). No application code changed. The sharp override had to move: next 16.5 asks for `^0.35.6`, but the override rewrote that range to `>=0.35.4`, which the locked 0.35.4 satisfied. sharp resolves to one version, so the API moves to 0.35.6 too.
+
+Production web image, before → after (inspected inside the built images): Debian 12, glibc 2.36 in both; next 16.3.5 → 16.5.3; sharp 0.35.4 → 0.35.6; libvips 1.3.3 → 1.3.5. API image sharp 0.35.4 → 0.35.6.
+
+Verification on the hotfix tree (commands as in package 01, with the script-shell workaround):
+
+| Check | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile` | Pass |
+| lint, build (`▲ Next.js 16.5.3 (Turbopack)`), typecheck | Pass |
+| `pnpm test` | Pass: api 115, validation 42, web 34 |
+| `pnpm --filter @ward-ops/api test:integration` | Pass: 12 files, 147 tests (covers the evidence image pipeline on sharp 0.35.6) |
+| API and web images | Pass |
+| Smoke: API + web on an isolated network, empty database | API `/health/live` ok; `/login` 200 with CSP, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy, COOP unchanged; `/dashboard` without a session → 307 `/login`; proxy `GET` and `HEAD /api/v1/auth/me` → API 401; `/_next/image` logo → 200, 96×96 PNG; static logo 200 |
+| `pnpm audit --prod` | 3 critical / 9 high → **0 critical / 6 high** (all 17 next and 1 sharp advisories cleared) |
+| `pnpm audit --dev` | Unchanged: 2 critical / 4 high (not affected by this package) |
+| CI audit step `pnpm audit --prod --audit-level high` | Still fails (expected) |
+
+Advisories remaining after the hotfix (critical and high):
+
+- Production, high: `nodemailer` 9.1.1 (GHSA-v53p-9fqp-m79j, GHSA-prgh-xp8r-p3m5; fix ≥10.1.4 for all its advisories, a major version); `@nestjs/platform-fastify` 11.2.1 (GHSA-9c5c-9qcx-q35q; fix 11.2.4); `zod` 4.6.5 (GHSA-mrhx-c7xc-m3w5; fix 4.6.6); `unzipper` 0.10.14 via `exceljs` (GHSA-2756-j7rr-9464; fix 0.12.5); `source-map-js` 1.2.1 (GHSA-68fv-2mgg-jv7q; fix 1.2.2, build-time).
+- Development: critical `vite` 6.4.3 (GHSA-p4f5-76q4-ffq7; pinned by the root override) and `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m); high `vite` (GHSA-587h-7wmj-h5pm), `cross-spawn` ×2, `source-map-js`.
+
+The 15 December advisories are published in the Next.js repository but not yet in the GitHub global advisory database that `pnpm audit` reads, so the audit neither lists nor confirms them. The fix rests on 16.5.3 ≥ 16.5.2 (`gh api repos/vercel/next.js/security-advisories`; v16.5.2 release notes).
+
+December 2026 advisories (fixed in 16.5.2): applicability from code evidence.
+
+| Advisory | Precondition | This application | Applies |
+| --- | --- | --- | --- |
+| GHSA-4f2j-f7g9-g3gf (high) credential disclosure via Server Action redirects | Vercel-hosted, Server Actions redirecting through an app route | No `"use server"` anywhere; hosted on Railway | No |
+| GHSA-rq6j-fh97-5944 (high) unsafe `distDir` | custom `distDir` inside a static root | `distDir` not set (default `.next`) | No |
+| GHSA-88fg-wmqf-r2vf (high) HEAD DoS on streaming Route Handlers | streaming handler exporting GET without HEAD, with a producer that keeps generating | `app/api/v1/[...path]/route.ts` exports GET without HEAD and returns `upstream.body`. Upstream bodies are finite API responses (401 JSON when unauthenticated, verified by HEAD smoke) | Shape present; unbounded producer not found. Not established |
+| GHSA-8887-pcm3-cj28 (high) TIFF DoS in `/_next/image` | attacker-controlled bytes served from a same-origin route | Evidence is re-encoded to JPEG (`image-pipeline.ts`); medical uploads limited to PDF/JPEG/PNG by magic bytes; both need a session | No TIFF can be stored; not established |
+| GHSA-7v27-pfr2-q832 (high) PNG DoS via remote images | `images.remotePatterns` with an attacker host | No `images` config | No |
+| GHSA-v7pf-f7p7-pj9g (moderate) XSS via `<Link>` prefetch | `<Link href>` influenced by attacker input | All hrefs are literals; dashboard queue hrefs are constants from `dashboard.service.ts:157,164` | No |
+| GHSA-v3w4-h9c5-whmh (moderate) middleware bypass via duplicate query params | matcher with query conditions guarding the destination | Matcher is path-only; middleware only redirects when no cookie; the API authorizes every request | No |
+| GHSA-ccxq-p9j9-rxm5 (moderate) Turbopack font fetching | `next/font/google` | Not used | No |
+
+Earlier advisories that drove the hotfix: GHSA-2464-fhr4-w9xw (critical, fixed 16.4.1) is a libvips memory bug reached through the optimizer when sharp is older than 0.35.5 on glibc Linux. All three preconditions held in the baseline production image (glibc 2.36, sharp 0.35.4, optimizer enabled via `next/image` in `BrandLogo.tsx`, `/_next/image` outside the middleware matcher). No unauthenticated route serving attacker-controlled images was found, so practical exploitability was not established; it has to be treated as exposed until deployed. Only `BRANDING.logo` (a static PNG) is passed to `next/image`; no SVG or user-supplied image is.
+
+Upgrade notes (nextjs.org/blog/next-16-4, /next-16-5, /docs/app/guides/upgrading, read 19 Dec 2026): no breaking-change section; nothing on middleware semantics, Route Handlers, HEAD, image defaults, standalone output, Node minimum or headers. Default-on changes that touch this app: Turbopack GC (build cache only), upgrade nudges in `next build` output, React 19.3 (already installed). The posts do not contain the statement that middleware is not an authorization boundary; that wording comes from the mandate and was not found in these sources.
+
+### Authorization inventory (report only, no changes)
+
+- Web: every protected page (`absences`, `access-requests`, `account/password`, `attendance`, `audit`, `dashboard`, `reports`, `staff`, `worklogs`) is a client component that renders no data server-side and loads data from `/api/v1/*`. The server components (`layout`, `/`, `/offline`) carry no protected data. There are no Server Actions. The only Route Handler is the proxy, which forwards the cookie and does no authorization itself. Middleware redirects to `/login` when the `ward_session` cookie is absent; it is a convenience, not a boundary. Protected page bundles are downloadable without a session (code, no data).
+- API: three global guards (`auth.module.ts:16-18`): session, capability, CSRF. 60 of 67 endpoints require a session, and 51 of those also declare a capability. The other nine are session-only: `auth/logout`, `auth/me` and `auth/change-password` act on the caller's own account; absence actions and work-log actions check the capability per action plus ward scope in the service; `dashboard` and the three `organisations` reads filter by accessible scope.
+- Public by design: `POST /auth/login`, `POST /auth/bootstrap` (setup token, only while no administrator exists), `POST /attendance/sessions/:token/check-in`, `POST /users/access-requests` (self sign-up), `GET /organisations/public` (county/sub-county/ward names), `GET /health/live`, `GET /health/ready`.
+- No route relies only on middleware. Findings for their packages: remove public sign-up and the `/register` page (package 03); retire token check-in after the private register (package 04); review whether `/auth/bootstrap` stays once the owner exists (package 03).
+
+### Rollback
+
+Revert `084813d` (or redeploy the previous Railway deployment). There is no schema or data change, so rollback restores next 16.3.5 / sharp 0.35.4 and with them the vulnerabilities.
 
 ## Initial assessment (mandate section 4)
 
@@ -102,13 +160,13 @@ Acceptance criteria come from the plan section named. "Owner" items wait for a d
 | --- | --- | --- | --- |
 | **Phase 0** | | | |
 | P0-1 | Package 01 baseline | – | Done above. CI run outstanding (needs push approval). |
-| P0-2 | Upgrade `next` to ≥16.4.5 | – | Audit clears next advisories; web build, unit tests and image smoke pass. Live redeploy is the owner's action. |
+| P0-2 | Upgrade `next` to ≥16.5.2 (with sharp ≥0.35.6) | – | **Ready for review**: `hotfix/next-16.5.3` @ `084813d`. Merge and redeploy are the owner's action. |
 | P0-3 | Dev tooling: remove the `vite` 6.4.3 pin (→ ≥6.4.6), `@vitest/mocker`, `cross-spawn` | – | `pnpm audit --dev` clears critical/high; all suites pass |
-| P0-4 | API dependencies: `@nestjs/platform-fastify`, `zod`, `sharp`, `fastify`, transitive refresh | – | Audit clears; integration suite passes |
+| P0-4 | API dependencies: `@nestjs/platform-fastify`, `zod`, `fastify`, transitive refresh | – | Audit clears; integration suite passes |
 | P0-5 | `nodemailer` 10 (major) | – | Reminder delivery tests pass; separate change |
 | P0-6 | `unzipper` via `exceljs`: establish reachability, then upgrade or override | – | Evidence recorded; staff import tests pass |
 | P0-7 | Package 02 recovery: back up the object store (local and S3) with a checksum manifest; restore into a new database and **empty** storage; drill fails when one object is missing | – (S3 test target: Owner) | Plan 06 steps 1–4; phase 0 test: restore original files into empty storage, omitted file fails |
-| P0-8 | Owner second factor (TOTP or passkey), recovery codes, session revocation, fresh authentication for sign-off | Owner: method | Plan 06 "Private by default"; lost-phone recovery drill |
+| P0-8 | Owner second factor: TOTP (owner decision, 19 Dec 2026), recovery codes, session revocation, fresh authentication for sign-off | – | Plan 06 "Private by default"; lost-phone recovery drill |
 | P0-9 | Correct `docs/RAILWAY.md` AI guidance and payload description | Owner | Docs match code and plan section 03 |
 | **Phase 1** | | | |
 | P1-1 | Package 03 private access: owner binding to Makina (fixes 4a, 4b), remove sign-up / access requests / role editing, server-side Makina write scope | P0-8 | Plan 16 #03: reject another account and other-ward writes; owner can operate and export after two seeds; health probes still work |
@@ -138,7 +196,7 @@ Acceptance criteria come from the plan section named. "Owner" items wait for a d
 
 ## Blockers and owner decisions
 
-1. **Next.js RCE (urgent, live):** the live service very likely runs Next 16.3.5 with `/_next/image` exposed. Upgrading and redeploying it is the owner's action.
+1. **Next.js hotfix (urgent, live):** ready for review on `hotfix/next-16.5.3` (`084813d`). Merging to `main` and the resulting Railway redeploy are the owner's action.
 2. **Hosted AI (live):** check whether Railway has `AI_ENABLED=true` and `AI_API_KEY` set. If so, decide whether to disable it.
-3. **Second factor method (P0-8):** TOTP needs no new dependency (RFC 6238 on `node:crypto`). Passkeys need a WebAuthn library (new dependency). This is a security-architecture decision.
+3. **Second factor:** decided, TOTP (no new dependency; RFC 6238 on `node:crypto`).
 4. **S3 test target for P0-7:** the local storage driver can be drilled without new tooling. Testing the S3 path needs an S3-compatible container (for example MinIO, AGPL-3.0, test-only). Owner choice.

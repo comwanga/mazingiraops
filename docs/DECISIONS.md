@@ -33,6 +33,14 @@ Code, `.env.example` and `infrastructure/docker-compose.yml` default `AI_ENABLED
 | 14 Dec audit: 57 findings, 4 critical, 12 high (section 16) | Historical. Re-run 19 Dec 2026: production 46 advisories (3 critical, 9 high); development 15 (2 critical, 4 high) | Superseded by current counts |
 | Zod 4 checks ran on c7f091c (mandate section 4) | `c7f091c` is not present in the local clone | Not verifiable locally |
 
+## D-005 Next.js hotfix target and sharp override (19 Dec 2026)
+
+- Target `next` 16.5.3, the current `latest`. It is at least 16.5.2, which fixes the 15 December advisories, and its release notes list only backported bug fixes. The Dependabot branch `next-16.4.5` is not enough, because it misses the December fixes.
+- Branch from `origin/main`, because repository evidence shows Railway deploys `main` (`docs/RAILWAY.md:6`, `production-status.yml`). The branch contains no Phase 0 commits.
+- Raise the root sharp override floor from `>=0.35.4` to `>=0.35.6` instead of removing it. This is the smallest change that lets next 16.5's `^0.35.6` take effect. Removing the override is a broader decision left to P0-4. Side effect: the API's sharp also moves to 0.35.6, which the integration suite covers.
+- `next` 16.5 adds the optional `@next/safe-image-optimization` platform packages (used only with `experimental.imgOptSafeMode`, which is not enabled). They are dependencies of next itself, not new project dependencies.
+- The December advisories are missing from the GitHub global advisory database that `pnpm audit` uses. Applicability was assessed from the Next.js repository advisories and code evidence (`docs/PROGRESS.md`).
+
 ## Dependencies
 
-No new dependencies have been added.
+No new project dependencies have been added.

@@ -132,3 +132,11 @@ See `docs/PROGRESS.md`, "Repository protection proposal". Nothing in the reposit
 ## Dependencies
 
 No new project dependencies have been added. Overrides added are listed in D-008. Test-only container: Mailpit (D-011).
+
+## D-016 API image: runtime dependencies only (20 Dec 2026)
+
+- The API image installs production dependencies for `@ward-ops/api` and its workspace packages only, in a separate stage; the build stage is unchanged (`build/api-prod-image`, `b94de76`).
+- `prisma` (CLI) moves to `dependencies` of `@ward-ops/database`: Railway's pre-deploy step runs `prisma migrate deploy` inside the API image, so the CLI is a runtime need there. Same version (5.22.0).
+- `apps/web` is deleted inside that stage before the install. Observed: with `--filter "@ward-ops/api..."`, pnpm 8.15.9 still installed the web app's production dependencies (next with both SWC builds, react), about 430 MB. Deleting the folder inside the stage keeps the frozen lockfile and changes no file in the repository.
+- Consequence: `pnpm db:migrate-legacy` and `pnpm recovery-drill` no longer run inside the API image (no `tsx`, no full install). Neither is part of deploying. The compiled legacy migrator remains at `apps/api/dist/migration/cli.js`.
+- Not changed: base image, OS packages, paths, `CMD`, `railway.json`, the web image.

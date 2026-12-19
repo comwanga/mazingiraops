@@ -1,16 +1,22 @@
 # Progress
 
-Mandate: pilot Phases 0–3 of `MazingiraOps_Implementation_Plan.md` (v1.0, read-only). Decisions and deviations: `docs/DECISIONS.md`. Synthetic data only; the live Railway service has not been touched.
+Mandate: pilot Phases 0–3 of `MazingiraOps_Implementation_Plan.md` (v1.0, read-only). Decisions and deviations: `docs/DECISIONS.md`. Synthetic data only. No Railway setting, variable or data has been touched; `main` was pushed once, for the hotfix (D-009).
 
 ## Current state
 
-- Phase 0, initial assessment complete (19 Dec 2026). Owner decision: TOTP is the second factor.
-- Emergency Next.js hotfix ready for owner review (19 Dec 2026): branch `hotfix/next-16.5.3`, commit `084813d930c2fdf1ee28a0c06023fabcd4b30cf6` (signed), on `origin/main` (`ba11ebe833`). Not pushed or deployed.
-- Hotfix approved by the owner (D-006); the owner merges and deploys it. Post-deploy verification waits for the owner's confirmation.
-- Hosted AI containment ready for review: `ai/hosted-ai-containment` @ `3a0c378` (signed), based on `084813d`.
-- Dependency remediation ready for review: `deps/remediation` @ `6ae5d9b` (four signed commits), based on `084813d`. Held for owner decisions: `unzipper`/`exceljs` and `nodemailer` 10.
-- Not started, by mandate: TOTP (02A) and the recovery drill (02B).
-- Work branch: `phase0/baseline-defect-tests` (local, not pushed), based on `main` at `ba11ebe833`. All branches are local; nothing has been pushed.
+As of 20 Dec 2026. Railway deploys are halted (lapsed subscription); production still serves the pre-hotfix build (D-009, D-015).
+
+- `main` = `084813d` (signed Next.js hotfix), fast-forwarded on 19 Dec 2026. Not deployed. Post-deployment checks: **open**, deferred until the first successful deploy. Local rehearsal of `main`: passed.
+- Ready for owner review, each a separate package, all local and signed, all on `084813d`:
+  - `ai/hosted-ai-containment` @ `3a0c378`
+  - `deps/remediation` @ `6ae5d9b` (zod, Fastify stack, source-map-js, development tooling)
+  - `deps/nodemailer-10` @ `3c8360c` (on `deps/remediation`: Mailpit tests, nodemailer 10.1.4, test cleanup)
+  - `build/api-prod-image` @ `b94de76` (on `deps/nodemailer-10`)
+  - `phase0/baseline-defect-tests` (defect 4a–4h regression tests and these documents; rebased onto `084813d`)
+- Combined candidate: `integration/phase0-candidate` (local only, not for merging) merges all of the above; results under "Combined integration verification".
+- Stopped for an owner decision: `unzipper`/`exceljs` (D-010). Proposal only: repository protection (D-012).
+- Nothing merged since the hotfix: no package has owner review yet (D-015).
+- Not started, by mandate: TOTP (02A), the recovery drill (02B), Phase 1.
 
 ## Emergency package: Next.js hotfix
 
@@ -222,10 +228,11 @@ Held for owner decision (D-008):
 
 ## Package: nodemailer 10 (approved; D-011)
 
-Branch `deps/nodemailer-10`, two signed commits on `deps/remediation`:
+Branch `deps/nodemailer-10`, three signed commits on `deps/remediation`:
 
 - `8f575e6` test: six integration tests (`apps/api/test/integration/smtp-delivery.int-spec.ts`) build the API with SMTP settings pointing at Mailpit, run the reminder job, and read the delivered message back from Mailpit's API. Covered: delivery with authentication (sender, envelope sender, one recipient and no Cc/Bcc, subject, exact text with non-ASCII name, no attachments; delivery row `SENT`); a display-name `SMTP_FROM`; four recipient shapes that the staff email validator accepts, each delivered to exactly that mailbox; wrong password (`FAILED`, "Delivery failed; retry pending", then delivered once on the next run, one delivery row); credentials not configured against a server that requires them (`FAILED`); connection refused (`FAILED`). CI runs Mailpit as a service of the integration job; the README shows the local command.
 - `0b51cfa` fix: `nodemailer` `^9.1.1` → `^10.1.4` (locked 10.1.4). Lockfile diff limited to nodemailer.
+- `3c8360c` test: the SMTP spec now also clears its staff and leave rows in `afterAll`. Found by the combined check: when it ran before `audit.int-spec.ts` in the same run, that spec's employee cleanup hit a foreign key (4 failures). Reproduced with `--sequence.shuffle.files --sequence.seed=3` and fixed under the same order.
 
 Migration notes reviewed (CHANGELOG 10.0.0 to 10.6.8): the only breaking change in 10.0 is Node ≥20; the TypeScript rewrite keeps the CommonJS entry and the `@types/nodemailer` layout. Call sites: `absence-reminder.service.ts:58` (`createTransport`: host, port, `secure` on 465, optional auth) and `:166` (`sendMail`: from, to, subject, text). No attachments, HTML, pooling, DKIM or OAuth are used. No application change was needed.
 
@@ -242,6 +249,54 @@ Migration notes reviewed (CHANGELOG 10.0.0 to 10.6.8): the only breaking change 
 Retry behaviour: the job has no in-process retry. A failed send leaves the row `FAILED`, and the next hourly run sends it again; the tests confirm this. Error handling is unchanged (the send error is logged with a redacted recipient, and the job carries on).
 
 Limits: Mailpit shows that the SMTP client behaves correctly against a standards-following local server. It does not prove compatibility with the production email provider (TLS on 465 or STARTTLS on 587, its authentication methods, rate limits, bounce handling). The new test file type-checks against the API config; `test-config.ts` has an older type error (`corsOrigins` missing) that `pnpm typecheck` does not see because API tests are outside its scope (Known limitations).
+
+## Package: API production image hardening (approved)
+
+Branch `build/api-prod-image`, commit `b94de76` (signed), on `deps/nodemailer-10`.
+
+Change (`infrastructure/Dockerfile.api`, `packages/database/package.json`, lockfile importer only):
+
+- A `prod-deps` stage installs only the API and its workspace packages with production dependencies (`pnpm install --frozen-lockfile --prod --filter "@ward-ops/api..."`) and runs `prisma generate`. `apps/web` is removed in that stage first: with the filter alone, pnpm 8.15.9 still installed the web app's production dependencies (next with both SWC builds, react, react-dom, qrcode; about 430 MB), observed in the first build of this change.
+- The runtime stage copies that tree and the four compiled `dist` folders from the unchanged build stage. Paths, `CMD`, Railway's `preDeployCommand` and `startCommand`, OS packages (`openssl`, `postgresql-client` for `scripts/backup.sh`) and the user are unchanged.
+- `prisma` moves from `devDependencies` to `dependencies` of `@ward-ops/database`, because the pre-deploy step runs `prisma migrate deploy` inside this image. No version changes.
+
+Measured on images built from clean checkouts (before = `0b51cfa`, the same code without this change):
+
+| | Before | After |
+| --- | --- | --- |
+| Image size | 1,510 MB | 801 MB |
+| `node_modules` | 797 MB, 425 packages | 265 MB, 236 packages |
+| Development tools (vite, vitest, eslint, typescript, tsx, cross-spawn, `@nestjs/testing`) | present | absent |
+| Web packages (next, react) | present | absent |
+| Executables in `node_modules/.bin` | eslint, tsc, tsserver, tsx, vitest | only `prisma` (database package) |
+| Advisory packages present | `unzipper` 0.10.14, `glob` 7.2.3, `minimatch` 10.2.6 (dev advisories), `source-map-js` 1.2.4 | `unzipper` 0.10.14, `glob` 7.2.3 (the two remaining production findings); `minimatch` only 3.1.5 and 5.1.9, which are not affected |
+| Prisma engines (debian-openssl-3.0.x), generated client, sharp + libvips 1.3.5 | present | present |
+
+The lockfile audit is the same before and after (prod 0/1/1/0, dev 0/0/2/0), because the lockfile still describes the whole workspace. What changes is what ships: of the remaining development-only advisories, none is in the API image any more.
+
+Local rehearsal of the image (synthetic database, Postgres 16 and Redis 7, `APP_ENV=development` because production mode needs S3): pre-deploy migrate and seed twice (85 wards, 9 roles, 24 capabilities, 80 role grants both times); `/health/ready` ready (database and Redis up, storage `not_configured`); bootstrap, sign-in and `/auth/me` through the web proxy (201, 201, 200); `/login` 200 with the production security headers; `/dashboard` 307; proxy 401; `/_next/image` logo 96×96 PNG. Inside the image with synthetic input: sharp evidence processing (JPEG out; sharp 0.35.6, libvips 8.18.8), a report PDF, an Excel roster parsed by the staff import, and an SMTP send to Mailpit.
+
+Not covered: S3 storage (no approved S3 test container); `pnpm db:migrate-legacy` and `pnpm recovery-drill` need `tsx` or a full install and no longer run inside the API image. Neither is part of the deploy path; the legacy migrator can run as `node apps/api/dist/migration/cli.js`. A wider `.dockerignore` (keeping `docs/`, untracked root files and `apps/web` sources out of the build context) is a separate follow-up.
+
+## Combined integration verification (local)
+
+Candidate `integration/phase0-candidate` @ `f34ce1e` (local only; not for merging). Built from `build/api-prod-image` (`b94de76`, which carries `deps/remediation` and `deps/nodemailer-10`), then signed merge commits of `ai/hosted-ai-containment` (`3a0c378`) and `phase0/baseline-defect-tests`. Every branch starts from `main` (`084813d`). No conflicts; `README.md` auto-merged.
+
+Combined check on a clean worktree, 20 Dec 2026 (directly observed):
+
+| Step | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile`, `db:generate`, lint, build, typecheck | pass |
+| Unit tests | api 123 passed + 4 expected failures; validation 42; web 34 |
+| Migrations, then the seed twice (idempotency) | pass |
+| Integration tests (with Mailpit) | 14 files, 155 passed + 7 expected failures |
+| `pnpm audit --prod` / full | 0 critical, 1 high, 1 moderate, 0 low (`unzipper`, `glob`) / development-only: 2 moderate |
+
+The first combined run (`05c7bcb`) failed 4 tests in `audit.int-spec.ts`: rows left by the SMTP spec broke its cleanup. Fixed in `3c8360c` (see the nodemailer section) and confirmed under the failing file order before the rerun.
+
+Local rehearsal of the candidate (`f34ce1e`; **local rehearsal, not production verification**): both images built from a clean checkout; Railway's pre-deploy command (`pnpm db:deploy` then the compiled seed) run twice on a fresh synthetic Postgres 16 (85 wards, 9 roles, 24 capabilities, 80 role grants, 0 users both times); `/health/ready` ready (database and Redis up, storage `not_configured`); `/login` 200 with the same security header values as production's 19:25 UTC baseline; `/dashboard` 307 to `/login`; `/_next/image` logo 96×96 PNG; proxied `/api/v1/auth/me` 401 signed out; bootstrap, sign-in and `/auth/me` 201, 201, 200. Inside the API image: sharp, report PDF, Excel roster import and SMTP to Mailpit all worked. API image 801 MB. `APP_ENV=development` (production mode requires S3).
+
+Defect tests 4a–4h still effective: run once as ordinary tests (`it.fails` → `it`, not committed), all 11 failed on their own defect assertions (4a: 403 instead of 201/200/<300; 4b: missing capabilities after the seed; 4c: unapproved work included; 4d: 201 instead of 409; 4e: hash differs; 4f: 100 and 0 instead of null; 4g: 1 instead of 2; 4h: plural wording). None failed on setup, a foreign key or a missing route, which `it.fails` alone would hide (D-002).
 
 ## Repository protection proposal (report only; D-012)
 
@@ -354,11 +409,12 @@ Acceptance criteria come from the plan section named. "Owner" items wait for a d
 | --- | --- | --- | --- |
 | **Phase 0** | | | |
 | P0-1 | Package 01 baseline | – | Done above. CI run outstanding (needs push approval). |
-| P0-2 | Upgrade `next` to ≥16.5.2 (with sharp ≥0.35.6) | – | **Ready for review**: `hotfix/next-16.5.3` @ `084813d`. Merge and redeploy are the owner's action. |
+| P0-2 | Upgrade `next` to ≥16.5.2 (with sharp ≥0.35.6) | – | **On `main`** (`084813d`); not deployed (Railway halted). Post-deployment checks open. |
 | P0-3 | Dev tooling: remove the `vite` 6.4.3 pin (→ ≥6.4.6), `@vitest/mocker`, `cross-spawn` | – | **Ready for review** (`deps/remediation` @ `6ae5d9b`): dev audit 0 critical / 0 high |
 | P0-4 | API dependencies: `@nestjs/platform-fastify`, `zod`, `fastify`, transitive refresh | – | **Ready for review** (`1efebd6`, `1e8567c`, `5a72631`) |
-| P0-5 | `nodemailer` 10 (major) | Owner: SMTP test container | **Held** (D-008): behaviour changes in 10.x need SMTP verification |
-| P0-6 | `unzipper` via `exceljs`: establish reachability, then upgrade or override | Owner: option | **Held** (D-008): not reachable; no upstream fix |
+| P0-5 | `nodemailer` 10 (major) | – | **Ready for review** (`deps/nodemailer-10` @ `3c8360c`; D-011) |
+| P0-6 | `unzipper` via `exceljs`: establish reachability, then upgrade or override | Owner: option | **Stopped** (D-010): uploads reach ExcelJS; unzipper not on that path; owner decides |
+| P0-6a | API image: production dependencies only | – | **Ready for review** (`build/api-prod-image` @ `b94de76`) |
 | P0-7 | Package 02 recovery: back up the object store (local and S3) with a checksum manifest; restore into a new database and **empty** storage; drill fails when one object is missing | – (S3 test target: Owner) | Plan 06 steps 1–4; phase 0 test: restore original files into empty storage, omitted file fails |
 | P0-8 | Owner second factor: TOTP (owner decision, 19 Dec 2026), recovery codes, session revocation, fresh authentication for sign-off | – | Plan 06 "Private by default"; lost-phone recovery drill |
 | P0-9 | Correct `docs/RAILWAY.md` AI guidance and payload description | Owner | Docs match code and plan section 03 |
@@ -380,17 +436,22 @@ Acceptance criteria come from the plan section named. "Owner" items wait for a d
 ## Known limitations
 
 - `pnpm audit` results depend on the advisory database on the day they are run.
-- Packaging: `.dockerignore` excludes only root-level `*.md`, and the API runtime stage copies the whole build context, so `docs/`, `scripts/` and any untracked root files reach the image. Low priority.
+- Packaging: `.dockerignore` excludes only root-level `*.md`, and the API image's dependency stage copies the whole build context, so `docs/`, `scripts/` and any untracked root files still reach the image (dependencies trimmed in `b94de76`; context not). Low priority.
 - `it.fails` also passes on unrelated failures (D-002).
 - `apps/api/tsconfig.json` includes only `src/**`, so `pnpm typecheck` does not type-check API tests (Vitest transpiles them without checking). This predates the mandate.
 - `apps/web/next-env.d.ts` as committed is in the pre-16.3 format; `next build` rewrites it. The regenerated file was not committed.
 - `/health/ready` reports `ready` while object storage is `not_configured`. Review this under P0-7.
 - Nest logs a `LegacyRouteConverter` warning for `/api/v1/*` at startup (auto-converted).
 - Integration specs share one database and are not isolated from each other (see branch verification above).
+- `apps/api/test/test-config.ts` does not set `corsOrigins`, so type-checking the API tests with a test tsconfig reports one error there. It predates the mandate; runtime is unaffected.
 
 ## Blockers and owner decisions
 
-1. **Next.js hotfix (urgent, live):** ready for review on `hotfix/next-16.5.3` (`084813d`). Merging to `main` and the resulting Railway redeploy are the owner's action.
-2. **Hosted AI (live):** check whether Railway has `AI_ENABLED=true` and `AI_API_KEY` set. If so, decide whether to disable it.
-3. **Second factor:** decided, TOTP (no new dependency; RFC 6238 on `node:crypto`).
-4. **S3 test target for P0-7:** the local storage driver can be drilled without new tooling. Testing the S3 path needs an S3-compatible container (for example MinIO, AGPL-3.0, test-only). Owner choice.
+1. **Railway subscription (owner):** deploys are halted; production serves the pre-hotfix build. Decide whether to restrict public access to the web service until a deploy is possible. When restored: the agent reports the `main` commit that would deploy and waits (D-015).
+2. **Reviews (owner):** the five packages under "Current state", one pull request each, in this order: hosted AI, dependency remediation, nodemailer, API image, defect tests and documents.
+3. **`unzipper`/`exceljs` (owner):** option (a), (b) or (c) in D-010.
+4. **Repository protection (owner):** the staged proposal above; nothing changed.
+5. **Public repository (owner):** whether `docs/PROGRESS.md` and `docs/DECISIONS.md` (exposure assessment, credential names, reachability notes) should be published.
+6. **Owner checklist:** log preservation, session revocation, password changes and credential rotation, in the order given above.
+7. **`.env.example` (owner):** on 19 Dec 2026 at 20:22 UTC a 64-character value appeared in `BOOTSTRAP_ADMIN_PASSWORD` in the working tree. It was not written by the agent, is not committed, and is kept out of every commit.
+8. **S3 test target for P0-7:** unchanged (MinIO or similar needs owner approval).
